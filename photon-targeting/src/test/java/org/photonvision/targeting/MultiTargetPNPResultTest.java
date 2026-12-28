@@ -20,11 +20,11 @@ package org.photonvision.targeting;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
-import edu.wpi.first.math.geometry.Rotation3d;
-import edu.wpi.first.math.geometry.Transform3d;
-import edu.wpi.first.math.geometry.Translation3d;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.wpilib.math.geometry.Rotation3d;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.geometry.Translation3d;
 
 public class MultiTargetPNPResultTest {
     @Test
@@ -36,13 +36,17 @@ public class MultiTargetPNPResultTest {
         a =
                 new MultiTargetPNPResult(
                         new PnpResult(
-                                new Transform3d(new Translation3d(1, 2, 3), new Rotation3d(1, 2, 3)), 0.1),
+                                new Transform3d(
+                                        new Translation3d(1, 2, 3), new Rotation3d(1, 2, 3)),
+                                0.1),
                         List.of((short) 1, (short) 2, (short) 3));
 
         b =
                 new MultiTargetPNPResult(
                         new PnpResult(
-                                new Transform3d(new Translation3d(1, 2, 3), new Rotation3d(1, 2, 3)), 0.1),
+                                new Transform3d(
+                                        new Translation3d(1, 2, 3), new Rotation3d(1, 2, 3)),
+                                0.1),
                         List.of((short) 1, (short) 2, (short) 3));
 
         assertEquals(a, b);
@@ -53,12 +57,16 @@ public class MultiTargetPNPResultTest {
         var a =
                 new MultiTargetPNPResult(
                         new PnpResult(
-                                new Transform3d(new Translation3d(1, 8, 3), new Rotation3d(1, 2, 3)), 0.1),
+                                new Transform3d(
+                                        new Translation3d(1, 8, 3), new Rotation3d(1, 2, 3)),
+                                0.1),
                         List.of((short) 3, (short) 4, (short) 7));
         var b =
                 new MultiTargetPNPResult(
                         new PnpResult(
-                                new Transform3d(new Translation3d(1, 2, 3), new Rotation3d(1, 2, 3)), 0.1),
+                                new Transform3d(
+                                        new Translation3d(1, 2, 3), new Rotation3d(1, 2, 3)),
+                                0.1),
                         List.of((short) 1, (short) 2, (short) 3));
 
         assertNotEquals(a, b);

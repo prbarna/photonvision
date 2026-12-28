@@ -24,15 +24,6 @@
 
 package org.photonvision.simulation;
 
-import edu.wpi.first.apriltag.AprilTag;
-import edu.wpi.first.apriltag.AprilTagFieldLayout;
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Pose3d;
-import edu.wpi.first.math.geometry.Transform3d;
-import edu.wpi.first.math.interpolation.TimeInterpolatableBuffer;
-import edu.wpi.first.wpilibj.Timer;
-import edu.wpi.first.wpilibj.smartdashboard.Field2d;
-import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -43,6 +34,15 @@ import java.util.Optional;
 import java.util.Set;
 import org.photonvision.PhotonCamera;
 import org.photonvision.estimation.TargetModel;
+import org.wpilib.fields.Field;
+import org.wpilib.fields.FieldTag;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.interpolation.TimeInterpolatableBuffer;
+import org.wpilib.smartdashboard.Field2d;
+import org.wpilib.system.Timer;
+import org.wpilib.telemetry.Telemetry;
 
 /**
  * A simulated vision system involving a camera(s) and coprocessor(s) mounted on a mobile robot
@@ -55,7 +55,8 @@ public class VisionSystemSim {
     private final Map<String, PhotonCameraSim> camSimMap = new HashMap<>();
     private static final double kBufferLengthSeconds = 1.5;
     // save robot-to-camera for each camera over time (Pose3d is easily interpolatable)
-    private final Map<PhotonCameraSim, TimeInterpolatableBuffer<Pose3d>> camTrfMap = new HashMap<>();
+    private final Map<PhotonCameraSim, TimeInterpolatableBuffer<Pose3d>> camTrfMap =
+            new HashMap<>();
 
     // interpolate drivetrain with twists
     private final TimeInterpolatableBuffer<Pose3d> robotPoseBuffer =
@@ -65,21 +66,22 @@ public class VisionSystemSim {
 
     private final Field2d dbgField;
 
+    private final String tableName;
+
     private final Transform3d kEmptyTrf = new Transform3d();
 
     /**
      * A simulated vision system involving a camera(s) and coprocessor(s) mounted on a mobile robot
-     * running PhotonVision, detecting targets placed on the field. {@link VisionTargetSim}s added to
-     * this class will be detected by the {@link PhotonCameraSim}s added to this class. This class
-     * should be updated periodically with the robot's current pose in order to publish the simulated
-     * camera target info.
+     * running PhotonVision, detecting targets placed on the field. {@link VisionTargetSim}s added
+     * to this class will be detected by the {@link PhotonCameraSim}s added to this class. This
+     * class should be updated periodically with the robot's current pose in order to publish the
+     * simulated camera target info.
      *
      * @param visionSystemName The specific identifier for this vision system in NetworkTables.
      */
     public VisionSystemSim(String visionSystemName) {
         dbgField = new Field2d();
-        String tableName = "VisionSystemSim-" + visionSystemName;
-        SmartDashboard.putData(tableName + "/Sim Field", dbgField);
+        tableName = "VisionSystemSim-" + visionSystemName;
     }
 
     /** Get one of the simulated cameras. */
@@ -93,9 +95,9 @@ public class VisionSystemSim {
     }
 
     /**
-     * Adds a simulated camera to this vision system with a specified robot-to-camera transformation.
-     * The vision targets registered with this vision system simulation will be observed by the
-     * simulated {@link PhotonCamera}.
+     * Adds a simulated camera to this vision system with a specified robot-to-camera
+     * transformation. The vision targets registered with this vision system simulation will be
+     * observed by the simulated {@link PhotonCamera}.
      *
      * @param cameraSim The camera simulation
      * @param robotToCamera The transform from the robot pose to the camera pose
@@ -106,7 +108,7 @@ public class VisionSystemSim {
             camTrfMap.put(cameraSim, TimeInterpolatableBuffer.createBuffer(kBufferLengthSeconds));
             camTrfMap
                     .get(cameraSim)
-                    .addSample(Timer.getFPGATimestamp(), new Pose3d().plus(robotToCamera));
+                    .addSample(Timer.getMonotonicTimestamp(), new Pose3d().plus(robotToCamera));
         }
     }
 
@@ -130,19 +132,19 @@ public class VisionSystemSim {
     }
 
     /**
-     * Get a simulated camera's position relative to the robot. If the requested camera is invalid, an
-     * empty optional is returned.
+     * Get a simulated camera's position relative to the robot. If the requested camera is invalid,
+     * an empty optional is returned.
      *
      * @param cameraSim The specific camera to get the robot-to-camera transform of
      * @return The transform of this camera, or an empty optional if it is invalid
      */
     public Optional<Transform3d> getRobotToCamera(PhotonCameraSim cameraSim) {
-        return getRobotToCamera(cameraSim, Timer.getFPGATimestamp());
+        return getRobotToCamera(cameraSim, Timer.getMonotonicTimestamp());
     }
 
     /**
-     * Get a simulated camera's position relative to the robot. If the requested camera is invalid, an
-     * empty optional is returned.
+     * Get a simulated camera's position relative to the robot. If the requested camera is invalid,
+     * an empty optional is returned.
      *
      * @param cameraSim The specific camera to get the robot-to-camera transform of
      * @param timeSeconds Timestamp in seconds of when the transform should be observed
@@ -164,7 +166,7 @@ public class VisionSystemSim {
      * @return The pose of this camera, or an empty optional if it is invalid
      */
     public Optional<Pose3d> getCameraPose(PhotonCameraSim cameraSim) {
-        return getCameraPose(cameraSim, Timer.getFPGATimestamp());
+        return getCameraPose(cameraSim, Timer.getMonotonicTimestamp());
     }
 
     /**
@@ -191,7 +193,7 @@ public class VisionSystemSim {
     public boolean adjustCamera(PhotonCameraSim cameraSim, Transform3d robotToCamera) {
         var trfBuffer = camTrfMap.get(cameraSim);
         if (trfBuffer == null) return false;
-        trfBuffer.addSample(Timer.getFPGATimestamp(), new Pose3d().plus(robotToCamera));
+        trfBuffer.addSample(Timer.getMonotonicTimestamp(), new Pose3d().plus(robotToCamera));
         return true;
     }
 
@@ -207,7 +209,7 @@ public class VisionSystemSim {
      * @return If the cameraSim was valid and transforms were reset
      */
     public boolean resetCameraTransforms(PhotonCameraSim cameraSim) {
-        double now = Timer.getFPGATimestamp();
+        double now = Timer.getMonotonicTimestamp();
         var trfBuffer = camTrfMap.get(cameraSim);
         if (trfBuffer == null) return false;
         var lastTrf = new Transform3d(new Pose3d(), trfBuffer.getSample(now).orElse(new Pose3d()));
@@ -258,19 +260,19 @@ public class VisionSystemSim {
      * the subset of these targets which are visible from the given camera position.
      *
      * <p>The AprilTags from this layout will be added as vision targets under the type "apriltag".
-     * The poses added preserve the tag layout's current alliance origin. If the tag layout's alliance
-     * origin is changed, these added tags will have to be cleared and re-added.
+     * The poses added preserve the tag layout's current alliance origin. If the tag layout's
+     * alliance origin is changed, these added tags will have to be cleared and re-added.
      *
      * @param tagLayout The field tag layout to get Apriltag poses and IDs from
      */
-    public void addAprilTags(AprilTagFieldLayout tagLayout) {
-        for (AprilTag tag : tagLayout.getTags()) {
+    public void addAprilTags(Field tagLayout) {
+        for (FieldTag tag : tagLayout.getTags()) {
             addVisionTargets(
                     "apriltag",
                     new VisionTargetSim(
-                            tagLayout.getTagPose(tag.ID).get(), // preserve alliance rotation
+                            tagLayout.getTagPose(tag.getID()).get(), // preserve alliance rotation
                             TargetModel.kAprilTag36h11,
-                            tag.ID));
+                            tag.getID()));
         }
     }
 
@@ -320,8 +322,7 @@ public class VisionSystemSim {
         var removeList = List.of(targets);
         var removedSet = new HashSet<VisionTargetSim>();
         for (var entry : targetSets.entrySet()) {
-            entry
-                    .getValue()
+            entry.getValue()
                     .removeIf(
                             t -> {
                                 if (removeList.contains(t)) {
@@ -339,7 +340,7 @@ public class VisionSystemSim {
      * @return The latest robot pose
      */
     public Pose3d getRobotPose() {
-        return getRobotPose(Timer.getFPGATimestamp());
+        return getRobotPose(Timer.getMonotonicTimestamp());
     }
 
     /**
@@ -368,7 +369,7 @@ public class VisionSystemSim {
      */
     public void resetRobotPose(Pose3d robotPose) {
         robotPoseBuffer.clear();
-        robotPoseBuffer.addSample(Timer.getFPGATimestamp(), robotPose);
+        robotPoseBuffer.addSample(Timer.getMonotonicTimestamp(), robotPose);
     }
 
     public Field2d getDebugField() {
@@ -376,8 +377,8 @@ public class VisionSystemSim {
     }
 
     /**
-     * Periodic update. Ensure this is called repeatedly-- camera performance is used to automatically
-     * determine if a new frame should be submitted.
+     * Periodic update. Ensure this is called repeatedly-- camera performance is used to
+     * automatically determine if a new frame should be submitted.
      *
      * @param robotPoseMeters The simulated robot pose in meters
      */
@@ -386,8 +387,8 @@ public class VisionSystemSim {
     }
 
     /**
-     * Periodic update. Ensure this is called repeatedly-- camera performance is used to automatically
-     * determine if a new frame should be submitted.
+     * Periodic update. Ensure this is called repeatedly-- camera performance is used to
+     * automatically determine if a new frame should be submitted.
      *
      * @param robotPoseMeters The simulated robot pose in meters
      */
@@ -396,14 +397,20 @@ public class VisionSystemSim {
         // update vision targets on field
         targetTypes.forEach(
                 entry ->
-                        dbgField
-                                .getObject(entry.getKey())
-                                .setPoses(entry.getValue().stream().map(t -> t.getPose().toPose2d()).toList()));
+                        dbgField.getObject(entry.getKey())
+                                .setPoses(
+                                        entry.getValue().stream()
+                                                .map(t -> t.getPose().toPose2d())
+                                                .toList()));
 
-        if (robotPoseMeters == null) return;
+        if (robotPoseMeters == null) {
+            // publish the field state to telemetry
+            Telemetry.log(tableName + "/Sim Field", dbgField);
+            return;
+        }
 
         // save "real" robot poses over time
-        double now = Timer.getFPGATimestamp();
+        double now = Timer.getMonotonicTimestamp();
         robotPoseBuffer.addSample(now, robotPoseMeters);
         dbgField.setRobotPose(robotPoseMeters.toPose2d());
 
@@ -423,11 +430,12 @@ public class VisionSystemSim {
             // this result's processing latency in milliseconds
             double latencyMillis = camSim.prop.estLatencyMs();
             // the image capture timestamp in seconds of this result
-            double timestampCapture = timestampNT / 1e6 - latencyMillis / 1e3;
+            double timestampCapture = timestampNT / 1e9 - latencyMillis / 1e3;
 
             // use camera pose from the image capture timestamp
             Pose3d lateRobotPose = getRobotPose(timestampCapture);
-            Pose3d lateCameraPose = lateRobotPose.plus(getRobotToCamera(camSim, timestampCapture).get());
+            Pose3d lateCameraPose =
+                    lateRobotPose.plus(getRobotToCamera(camSim, timestampCapture).get());
             cameraPoses2d.add(lateCameraPose.toPose2d());
 
             // process a PhotonPipelineResult with visible targets
@@ -443,5 +451,8 @@ public class VisionSystemSim {
         }
         if (processed) dbgField.getObject("visibleTargetPoses").setPoses(visTgtPoses2d);
         if (!cameraPoses2d.isEmpty()) dbgField.getObject("cameras").setPoses(cameraPoses2d);
+
+        // publish the field state to telemetry
+        Telemetry.log(tableName + "/Sim Field", dbgField);
     }
 }

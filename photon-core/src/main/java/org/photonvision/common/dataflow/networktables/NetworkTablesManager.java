@@ -17,25 +17,15 @@
 
 package org.photonvision.common.dataflow.networktables;
 
-import edu.wpi.first.apriltag.AprilTagFieldLayout;
-import edu.wpi.first.cscore.CameraServerJNI;
-import edu.wpi.first.networktables.LogMessage;
-import edu.wpi.first.networktables.MultiSubscriber;
-import edu.wpi.first.networktables.NetworkTable;
-import edu.wpi.first.networktables.NetworkTableEvent;
-import edu.wpi.first.networktables.NetworkTableEvent.Kind;
-import edu.wpi.first.networktables.NetworkTableInstance;
-import edu.wpi.first.networktables.StringSubscriber;
-import edu.wpi.first.wpilibj.Alert;
-import edu.wpi.first.wpilibj.Alert.AlertType;
-import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
-import java.io.IOException;
+import io.avaje.json.JsonException;
+import io.avaje.jsonb.Json;
+import io.avaje.jsonb.Jsonb;
 import java.util.Arrays;
 import java.util.EnumSet;
-import java.util.HashMap;
+import java.util.Map;
 import org.photonvision.PhotonVersion;
 import org.photonvision.common.configuration.CameraConfiguration;
-import org.photonvision.common.configuration.ConfigManager;
+import org.photonvision.common.configuration.ConfigProvider;
 import org.photonvision.common.configuration.NetworkConfig;
 import org.photonvision.common.dataflow.DataChangeService;
 import org.photonvision.common.dataflow.events.OutgoingUIEvent;
@@ -46,29 +36,46 @@ import org.photonvision.common.logging.LogLevel;
 import org.photonvision.common.logging.Logger;
 import org.photonvision.common.networking.NetworkUtils;
 import org.photonvision.common.util.TimedTaskManager;
-import org.photonvision.common.util.file.JacksonUtils;
+import org.wpilib.fields.Field;
+import org.wpilib.networktables.LogMessage;
+import org.wpilib.networktables.MultiSubscriber;
+import org.wpilib.networktables.NetworkTable;
+import org.wpilib.networktables.NetworkTableEvent;
+import org.wpilib.networktables.NetworkTableEvent.Kind;
+import org.wpilib.networktables.NetworkTableInstance;
+import org.wpilib.networktables.StringSubscriber;
+import org.wpilib.util.Alert;
+import org.wpilib.util.Alert.Level;
+import org.wpilib.vision.camera.CameraServerJNI;
 
 public class NetworkTablesManager {
     private static final Logger logger =
             new Logger(NetworkTablesManager.class, LogGroup.NetworkTables);
 
+    @Json
+    public record NetworkTablesConnectedEvent(NetworkTablesConnectionInfo ntConnectionInfo) {}
+
+    @Json
+    public record NetworkTablesConnectionInfo(boolean connected, String address, int clients) {}
+
     private final NetworkTableInstance ntInstance = NetworkTableInstance.getDefault();
     private final String kRootTableName = "/photonvision";
     // The coprocessors table should only be used for operations/data related to MAC address
     public final String kCoprocTableName = "coprocessors";
-    private final String kFieldLayoutName = "apriltag_field_layout";
+    private final String kFieldLayoutName = "field_layout";
     public final NetworkTable kRootTable = ntInstance.getTable(kRootTableName);
     public final NetworkTable kCoprocTable = kRootTable.getSubTable(kCoprocTableName);
 
     // This is used to subscribe to all coprocessor tables, so we can detect conflicts
     @SuppressWarnings("unused")
     private final MultiSubscriber sub =
-            new MultiSubscriber(ntInstance, new String[] {kRootTableName + "/" + kCoprocTableName + "/"});
+            new MultiSubscriber(
+                    ntInstance, new String[] {kRootTableName + "/" + kCoprocTableName + "/"});
 
     // Creating the alert up here since it should be persistent
-    private final Alert conflictAlert = new Alert("PhotonAlerts", "", AlertType.kWarning);
+    private final Alert conflictAlert = new Alert("PhotonAlerts", "conflict", "", Level.MEDIUM);
 
-    private final Alert mismatchAlert = new Alert("PhotonAlerts", "", AlertType.kWarning);
+    private final Alert mismatchAlert = new Alert("PhotonAlerts", "mismatch", "", Level.MEDIUM);
 
     public boolean conflictingHostname = false;
     public String conflictingCameras = "";
@@ -85,11 +92,11 @@ public class NetworkTablesManager {
 
     private NetworkTablesManager() {
         ntInstance.addLogger(
-                LogMessage.kInfo, LogMessage.kCritical, this::logNtMessage); // to hide error messages
+                LogMessage.INFO, LogMessage.CRITICAL, this::logNtMessage); // to hide error messages
         ntInstance.addConnectionListener(true, this::checkNtConnectState); // to hide error messages
 
         ntInstance.addListener(
-                m_fieldLayoutSubscriber, EnumSet.of(Kind.kValueAll), this::onFieldLayoutChanged);
+                m_fieldLayoutSubscriber, EnumSet.of(Kind.VALUE_ALL), this::onFieldLayoutChanged);
 
         ntDriverStation = new NTDriverStation(this.getNTInst());
 
@@ -104,7 +111,6 @@ public class NetworkTablesManager {
 
     public void registerTimedTasks() {
         m_timeSync.start();
-        TimedTaskManager.getInstance().addTask("NTManager", this::ntTick, 5000);
         TimedTaskManager.getInstance()
                 .addTask("CheckHostnameAndCameraNames", this::checkHostnameAndCameraNames, 10000);
     }
@@ -120,23 +126,22 @@ public class NetworkTablesManager {
         if (mismatchAlert != null) {
             mismatchAlert.set(on);
             mismatchAlert.setText(message);
-            SmartDashboard.updateValues();
         }
     }
 
     private void logNtMessage(NetworkTableEvent event) {
         String levelmsg = "DEBUG";
         LogLevel pvlevel = LogLevel.DEBUG;
-        if (event.logMessage.level >= LogMessage.kCritical) {
+        if (event.logMessage.level >= LogMessage.CRITICAL) {
             pvlevel = LogLevel.ERROR;
             levelmsg = "CRITICAL";
-        } else if (event.logMessage.level >= LogMessage.kError) {
+        } else if (event.logMessage.level >= LogMessage.ERROR) {
             pvlevel = LogLevel.ERROR;
             levelmsg = "ERROR";
-        } else if (event.logMessage.level >= LogMessage.kWarning) {
+        } else if (event.logMessage.level >= LogMessage.WARNING) {
             pvlevel = LogLevel.WARN;
             levelmsg = "WARNING";
-        } else if (event.logMessage.level >= LogMessage.kInfo) {
+        } else if (event.logMessage.level >= LogMessage.INFO) {
             pvlevel = LogLevel.INFO;
             levelmsg = "INFO";
         }
@@ -157,16 +162,16 @@ public class NetworkTablesManager {
     }
 
     public void checkNtConnectState(NetworkTableEvent event) {
-        var isConnEvent = event.is(Kind.kConnected);
-        var isDisconnEvent = event.is(Kind.kDisconnected);
+        var isConnEvent = event.is(Kind.CONNECTED);
+        var isDisconnEvent = event.is(Kind.DISCONNECTED);
 
         if (isDisconnEvent) {
             var msg =
                     String.format(
                             "NT lost connection to %s:%d! (NT version %d). Will retry in background.",
-                            event.connInfo.remote_ip,
-                            event.connInfo.remote_port,
-                            event.connInfo.protocol_version);
+                            event.connInfo.remoteIp,
+                            event.connInfo.remotePort,
+                            event.connInfo.protocolVersion);
             logger.error(msg);
             HardwareManager.getInstance().setNTConnected(false);
 
@@ -175,9 +180,9 @@ public class NetworkTablesManager {
             var msg =
                     String.format(
                             "NT connected to %s:%d! (NT version %d)",
-                            event.connInfo.remote_ip,
-                            event.connInfo.remote_port,
-                            event.connInfo.protocol_version);
+                            event.connInfo.remoteIp,
+                            event.connInfo.remotePort,
+                            event.connInfo.protocolVersion);
             logger.info(msg);
             HardwareManager.getInstance().setNTConnected(true);
 
@@ -188,7 +193,8 @@ public class NetworkTablesManager {
         } else if (isConnEvent) {
             logger.warn("Got connection event with no connection info??");
         } else {
-            logger.warn("Got a non-sensical connection message that is neither connect nor disconnect?");
+            logger.warn(
+                    "Got a non-sensical connection message that is neither connect nor disconnect?");
         }
     }
 
@@ -197,20 +203,21 @@ public class NetworkTablesManager {
     }
 
     private void onFieldLayoutChanged(NetworkTableEvent event) {
-        var atfl_json = event.valueData.value.getString();
+        var field_json = event.valueData.value.getString();
         try {
             System.out.println("Got new field layout!");
-            var atfl = JacksonUtils.deserialize(atfl_json, AprilTagFieldLayout.class);
-            ConfigManager.getInstance().getConfig().setApriltagFieldLayout(atfl);
-            ConfigManager.getInstance().requestSave();
+            var field = Jsonb.instance().type(Field.class).fromJson(field_json);
+            ConfigProvider.getInstance().getConfig().setFieldLayout(field);
+            ConfigProvider.getInstance().requestSave();
             DataChangeService.getInstance()
                     .publishEvent(
                             new OutgoingUIEvent<>(
                                     "fullsettings",
-                                    UIPhotonConfiguration.programStateToUi(ConfigManager.getInstance().getConfig())));
-        } catch (IOException e) {
-            logger.error("Error deserializing atfl!");
-            logger.error(atfl_json);
+                                    UIPhotonConfiguration.programStateToUi(
+                                            ConfigProvider.getInstance().getConfig())));
+        } catch (IllegalStateException | JsonException e) {
+            logger.error("Error deserializing field layout!");
+            logger.error(field_json);
         }
     }
 
@@ -219,21 +226,27 @@ public class NetworkTablesManager {
     }
 
     private void broadcastConnectedStatusImpl() {
-        HashMap<String, Object> map = new HashMap<>();
-        var subMap = new HashMap<String, Object>();
-
-        subMap.put("connected", ntInstance.isConnected());
+        NetworkTablesConnectionInfo connectionInfo;
         if (ntInstance.isConnected()) {
             var connections = ntInstance.getConnections();
             if (connections.length > 0) {
-                subMap.put("address", connections[0].remote_ip + ":" + connections[0].remote_port);
+                connectionInfo =
+                        new NetworkTablesConnectionInfo(
+                                true,
+                                connections[0].remoteIp + ":" + connections[0].remotePort,
+                                connections.length);
+            } else {
+                connectionInfo = new NetworkTablesConnectionInfo(true, "", connections.length);
             }
-            subMap.put("clients", connections.length);
+        } else {
+            connectionInfo = new NetworkTablesConnectionInfo(false, "", 0);
         }
 
-        map.put("ntConnectionInfo", subMap);
         DataChangeService.getInstance()
-                .publishEvent(new OutgoingUIEvent<>("networkTablesConnected", map));
+                .publishEvent(
+                        new OutgoingUIEvent<>(
+                                "networkTablesConnected",
+                                new NetworkTablesConnectedEvent(connectionInfo)));
     }
 
     private void broadcastVersion() {
@@ -242,14 +255,18 @@ public class NetworkTablesManager {
     }
 
     /**
-     * Publishes the hostname and camera names to a table using the MAC address as a key. Then checks
-     * for conflicts of hostname or camera names across other coprocessors that are also publishing to
-     * this table.
+     * Publishes the hostname and camera names to a table using the MAC address as a key. Then
+     * checks for conflicts of hostname or camera names across other coprocessors that are also
+     * publishing to this table.
      */
     private void checkHostnameAndCameraNames() {
         String mac = NetworkUtils.getMacAddress();
         if (!mac.equals(currentMacAddress)) {
-            logger.debug("MAC address changed! New MAC address is " + mac + ", was " + currentMacAddress);
+            logger.debug(
+                    "MAC address changed! New MAC address is "
+                            + mac
+                            + ", was "
+                            + currentMacAddress);
             kCoprocTable.getSubTable(currentMacAddress).getEntry("hostname").unpublish();
             kCoprocTable.getSubTable(currentMacAddress).getEntry("cameraNames").unpublish();
             currentMacAddress = mac;
@@ -259,7 +276,7 @@ public class NetworkTablesManager {
             return;
         }
 
-        var config = ConfigManager.getInstance().getConfig();
+        var config = ConfigProvider.getInstance().getConfig();
         String hostname;
         if (config.getNetworkConfig().shouldManage) {
             hostname = config.getNetworkConfig().hostname;
@@ -271,8 +288,8 @@ public class NetworkTablesManager {
             return;
         }
 
-        HashMap<String, CameraConfiguration> cameraConfigs =
-                ConfigManager.getInstance().getConfig().getCameraConfigurations();
+        Map<String, CameraConfiguration> cameraConfigs =
+                ConfigProvider.getInstance().getConfig().getCameraConfigurations();
         String[] cameraNames =
                 cameraConfigs.entrySet().stream()
                         .map(entry -> entry.getValue().nickname)
@@ -310,22 +327,25 @@ public class NetworkTablesManager {
 
             // Check for camera name conflicts
             for (String cameraName : cameraNames) {
-                if (Arrays.stream(otherCameraNames).anyMatch(otherName -> otherName.equals(cameraName))) {
+                if (Arrays.stream(otherCameraNames)
+                        .anyMatch(otherName -> otherName.equals(cameraName))) {
                     logger.warn("Camera name conflict detected: " + cameraName);
-                    conflictingCameras.append(conflictingCameras.isEmpty() ? cameraName : ", " + cameraName);
+                    conflictingCameras.append(
+                            conflictingCameras.isEmpty() ? cameraName : ", " + cameraName);
                 }
             }
         }
 
         if (conflictingHostname != this.conflictingHostname
                 || !conflictingCameras.toString().equals(this.conflictingCameras)) {
-            // Only publish the conflict status when it's changed to prevent the settings cards from being
-            // forcibly reset
+            // Only publish the conflict status when it's changed to prevent the settings cards from
+            // being forcibly reset
             DataChangeService.getInstance()
                     .publishEvent(
                             new OutgoingUIEvent<>(
                                     "fullsettings",
-                                    UIPhotonConfiguration.programStateToUi(ConfigManager.getInstance().getConfig())));
+                                    UIPhotonConfiguration.programStateToUi(
+                                            ConfigProvider.getInstance().getConfig())));
         }
         if (conflictingHostname) {
             conflictAlert.setText("Hostname conflict detected for " + hostname + "!");
@@ -333,7 +353,6 @@ public class NetworkTablesManager {
             conflictAlert.setText("Camera name conflict detected: " + conflictingCameras + "!");
         }
         conflictAlert.set(conflictingHostname || !conflictingCameras.isEmpty());
-        SmartDashboard.updateValues();
         this.conflictingHostname = conflictingHostname;
         this.conflictingCameras = conflictingCameras.toString();
     }
@@ -350,6 +369,10 @@ public class NetworkTablesManager {
         broadcastVersion();
     }
 
+    /**
+     * @return The offset, in nanoseconds, which when added to the local wpi::nt::Now timebase
+     *     yields the Time Sync Server's timebase
+     */
     public long getOffset() {
         return m_timeSync.getOffset();
     }
@@ -359,14 +382,15 @@ public class NetworkTablesManager {
         ntInstance.stopClient();
         String hostname = config.shouldManage ? config.hostname : CameraServerJNI.getHostname();
         logger.debug("Starting NT Client with hostname: " + hostname);
-        ntInstance.startClient4(hostname);
+        ntInstance.startClient(hostname);
+        // Determine if ntServerAddress is a team number or an IP/hostname.
+        // setServerTeam silently ignores non-numeric strings (AddTeamServer returns
+        // without adding a server), so we must check explicitly.
         try {
-            int t = Integer.parseInt(config.ntServerAddress);
-            if (!m_isRetryingConnection) logger.info("Starting NT Client, server team is " + t);
-            ntInstance.setServerTeam(t);
+            int team = Integer.parseInt(config.ntServerAddress);
+            ntInstance.setServerTeam(config.ntServerAddress);
         } catch (NumberFormatException e) {
-            if (!m_isRetryingConnection)
-                logger.info("Starting NT Client, server IP is \"" + config.ntServerAddress + "\"");
+            // ntServerAddress is not a valid number (e.g., IP address or hostname).
             ntInstance.setServer(config.ntServerAddress);
         }
         ntInstance.startDSClient();
@@ -378,23 +402,6 @@ public class NetworkTablesManager {
         ntInstance.stopClient();
         ntInstance.startServer();
         broadcastVersion();
-    }
-
-    // So it seems like if Photon starts before the robot NT server does, and both aren't static IP,
-    // it'll never connect. This hack works around it by restarting the client/server while the nt
-    // instance isn't connected, same as clicking the save button in the settings menu (or restarting
-    // the service)
-    private void ntTick() {
-        if (!ntInstance.isConnected()
-                && !ConfigManager.getInstance().getConfig().getNetworkConfig().runNTServer) {
-            setConfig(ConfigManager.getInstance().getConfig().getNetworkConfig());
-        }
-
-        if (!ntInstance.isConnected() && !m_isRetryingConnection) {
-            m_isRetryingConnection = true;
-            logger.error(
-                    "[NetworkTablesManager] Could not connect to the robot! Will retry in the background...");
-        }
     }
 
     public long getTimeSinceLastPong() {

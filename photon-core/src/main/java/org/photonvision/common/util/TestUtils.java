@@ -17,20 +17,26 @@
 
 package org.photonvision.common.util;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.util.Units;
-import java.awt.HeadlessException;
+import io.avaje.json.JsonException;
+import io.avaje.jsonb.Jsonb;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.file.Path;
 import org.opencv.core.Mat;
 import org.opencv.core.Size;
 import org.opencv.highgui.HighGui;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
+import org.photonvision.vision.camera.QuirkyCamera;
+import org.photonvision.vision.frame.FrameProvider;
+import org.photonvision.vision.opencv.CVMat;
+import org.photonvision.vision.pipeline.ReflectivePipeline;
+import org.photonvision.vision.pipeline.ReflectivePipelineSettings;
 import org.photonvision.vision.pipeline.result.CVPipelineResult;
 import org.photonvision.vision.target.TrackedTarget;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.util.UnitConversions;
 
 public class TestUtils {
     @SuppressWarnings("unused")
@@ -158,8 +164,8 @@ public class TestUtils {
 
         Translation2d getPose() {
             var names = this.toString().substring(1).split("_");
-            var x = Units.inchesToMeters(Integer.parseInt(names[0]));
-            var y = Units.inchesToMeters(Integer.parseInt(names[1]));
+            var x = UnitConversions.inchesToMeters(Integer.parseInt(names[0]));
+            var y = UnitConversions.inchesToMeters(Integer.parseInt(names[1]));
             return new Translation2d(x, y);
         }
 
@@ -170,8 +176,8 @@ public class TestUtils {
     }
 
     public enum WPI2022Image {
-        kTerminal12ft6in(Units.feetToMeters(12.5)),
-        kTerminal22ft6in(Units.feetToMeters(22.5));
+        kTerminal12ft6in(UnitConversions.feetToMeters(12.5)),
+        kTerminal22ft6in(UnitConversions.feetToMeters(22.5));
 
         public static final double FOV = 68.5;
 
@@ -250,8 +256,8 @@ public class TestUtils {
     public static Path getResourcesFolderPath(boolean testMode) {
         System.out.println("CWD: " + Path.of("").toAbsolutePath());
 
-        // VSCode likes to make this path relative to the wrong root directory, so a fun hack to tell
-        // if it's wrong
+        // VSCode likes to make this path relative to the wrong root directory, so a fun hack to
+        // tell if it's wrong
         Path ret = Path.of("test-resources").toAbsolutePath();
         if (Path.of("test-resources")
                 .toAbsolutePath()
@@ -342,12 +348,11 @@ public class TestUtils {
     public static final String LIMELIGHT_480P_CAL_FILE = "limelight_1280_720.json";
 
     public static CameraCalibrationCoefficients getCoeffs(String filename, boolean testMode) {
-        try {
-            return new ObjectMapper()
-                    .readValue(
-                            (Path.of(getCalibrationPath(testMode).toString(), filename).toFile()),
-                            CameraCalibrationCoefficients.class);
-        } catch (IOException e) {
+        try (var stream =
+                new FileInputStream(
+                        Path.of(getCalibrationPath(testMode).toString(), filename).toFile())) {
+            return Jsonb.instance().type(CameraCalibrationCoefficients.class).fromJson(stream);
+        } catch (IOException | IllegalStateException | JsonException e) {
             e.printStackTrace();
             return null;
         }
@@ -372,13 +377,10 @@ public class TestUtils {
     private static final int DefaultTimeoutMillis = 5000;
 
     public static void showImage(Mat frame, String title, int timeoutMs) {
-        if (frame.empty()) return;
-        try {
-            HighGui.imshow(title, frame);
-            HighGui.waitKey(timeoutMs);
-            HighGui.destroyAllWindows();
-        } catch (HeadlessException ignored) {
-        }
+        if (frame.empty() || Boolean.getBoolean("java.awt.headless")) return;
+        HighGui.imshow(title, frame);
+        HighGui.waitKey(timeoutMs);
+        HighGui.destroyAllWindows();
     }
 
     public static void showImage(Mat frame, int timeoutMs) {
@@ -393,6 +395,22 @@ public class TestUtils {
         showImage(frame, DefaultTimeoutMillis);
     }
 
+    public static void continuouslyRunPipeline(
+            FrameProvider frameProvider, ReflectivePipelineSettings settings) {
+        try (var pipeline = new ReflectivePipeline()) {
+            while (true) {
+                CVPipelineResult pipelineResult =
+                        pipeline.run(frameProvider.get(), QuirkyCamera.DefaultCamera);
+                TestUtils.printTestResults(pipelineResult);
+                int preRelease = CVMat.getMatCount();
+                pipelineResult.release();
+                int postRelease = CVMat.getMatCount();
+
+                System.out.printf("Pre: %d, Post: %d\n", preRelease, postRelease);
+            }
+        }
+    }
+
     public static void printTestResults(CVPipelineResult pipelineResult) {
         double fps = 1000 / pipelineResult.getLatencyMillis();
         System.out.print(
@@ -404,7 +422,9 @@ public class TestUtils {
         printTestResults(pipelineResult);
         System.out.println(
                 "Found targets at "
-                        + pipelineResult.targets.stream().map(TrackedTarget::getBestCameraToTarget3d).toList());
+                        + pipelineResult.targets.stream()
+                                .map(TrackedTarget::getBestCameraToTarget3d)
+                                .toList());
     }
 
     public static Path getTestMode2023ImagePath() {

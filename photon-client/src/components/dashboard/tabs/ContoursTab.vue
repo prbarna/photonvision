@@ -1,12 +1,20 @@
 <script setup lang="ts">
 import { useCameraSettingsStore } from "@/stores/settings/CameraSettingsStore";
-import { type ActivePipelineSettings, PipelineType } from "@/types/PipelineTypes";
-import PvRangeSlider from "@/components/common/pv-range-slider.vue";
-import PvSelect from "@/components/common/pv-select.vue";
-import PvSlider from "@/components/common/pv-slider.vue";
+import {
+  type ActivePipelineSettings,
+  PipelineType,
+  ContourSortMode,
+  ContourTargetOrientation,
+  ContourGroupingMode,
+  ContourIntersection,
+  ContourShape
+} from "@/types/PipelineTypes";
+import type { WebsocketNumberPair } from "@/types/WebsocketDataTypes";
+
 import { computed } from "vue";
 import { useStateStore } from "@/stores/StateStore";
-import { useDisplay } from "vuetify";
+import { useCustomBreakpoints } from "@/lib/Breakpoints";
+import { normalizeNumberPair } from "@/lib/PhotonUtils";
 
 // TODO fix pipeline typing in order to fix this, the store settings call should be able to infer that only valid pipeline type settings are exposed based on pre-checks for the entire config section
 // Defer reference to store access method
@@ -49,7 +57,8 @@ const contourRadius = computed<[number, number]>({
     }
   }
 });
-const { mdAndDown } = useDisplay();
+const breakpoints = useCustomBreakpoints();
+const mdAndDown = breakpoints.smallerOrEqual("md");
 const interactiveCols = computed(() =>
   mdAndDown.value && (!useStateStore().sidebarFolded || useCameraSettingsStore().isDriverMode) ? 8 : 7
 );
@@ -61,10 +70,14 @@ const interactiveCols = computed(() =>
       v-model="useCameraSettingsStore().currentPipelineSettings.contourTargetOrientation"
       label="Target Orientation"
       tooltip="Used to determine how to calculate target landmarks, as well as aspect ratio"
-      :items="['Portrait', 'Landscape']"
+      :items="[
+        { value: ContourTargetOrientation.Portrait, name: 'Portrait' },
+        { value: ContourTargetOrientation.Landscape, name: 'Landscape' }
+      ]"
       :select-cols="interactiveCols"
       @update:modelValue="
-        (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourTargetOrientation: value }, false)
+        (value: ContourTargetOrientation) =>
+          useCameraSettingsStore().changeCurrentPipelineSetting({ contourTargetOrientation: value }, false)
       "
     />
     <pv-select
@@ -72,9 +85,18 @@ const interactiveCols = computed(() =>
       label="Target Sort"
       tooltip="Chooses the sorting mode used to determine the 'best' targets to provide to user code"
       :select-cols="interactiveCols"
-      :items="['Largest', 'Smallest', 'Highest', 'Lowest', 'Rightmost', 'Leftmost', 'Centermost']"
+      :items="[
+        { value: ContourSortMode.Largest, name: 'Largest' },
+        { value: ContourSortMode.Smallest, name: 'Smallest' },
+        { value: ContourSortMode.Highest, name: 'Highest' },
+        { value: ContourSortMode.Lowest, name: 'Lowest' },
+        { value: ContourSortMode.Rightmost, name: 'Rightmost' },
+        { value: ContourSortMode.Leftmost, name: 'Leftmost' },
+        { value: ContourSortMode.Centermost, name: 'Centermost' }
+      ]"
       @update:modelValue="
-        (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourSortMode: value }, false)
+        (value: ContourSortMode) =>
+          useCameraSettingsStore().changeCurrentPipelineSetting({ contourSortMode: value }, false)
       "
     />
     <pv-range-slider
@@ -85,7 +107,8 @@ const interactiveCols = computed(() =>
       :slider-cols="interactiveCols"
       :step="0.01"
       @update:modelValue="
-        (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourArea: value }, false)
+        (value: WebsocketNumberPair | [number, number]) =>
+          useCameraSettingsStore().changeCurrentPipelineSetting({ contourArea: normalizeNumberPair(value) }, false)
       "
     />
     <pv-range-slider
@@ -98,7 +121,8 @@ const interactiveCols = computed(() =>
       :slider-cols="interactiveCols"
       :step="0.1"
       @update:modelValue="
-        (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourRatio: value }, false)
+        (value: WebsocketNumberPair | [number, number]) =>
+          useCameraSettingsStore().changeCurrentPipelineSetting({ contourRatio: normalizeNumberPair(value) }, false)
       "
     />
     <pv-range-slider
@@ -110,7 +134,8 @@ const interactiveCols = computed(() =>
       :max="100"
       :slider-cols="interactiveCols"
       @update:modelValue="
-        (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourFullness: value }, false)
+        (value: WebsocketNumberPair | [number, number]) =>
+          useCameraSettingsStore().changeCurrentPipelineSetting({ contourFullness: normalizeNumberPair(value) }, false)
       "
     />
     <pv-range-slider
@@ -122,7 +147,8 @@ const interactiveCols = computed(() =>
       :max="4000"
       :slider-cols="interactiveCols"
       @update:modelValue="
-        (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourPerimeter: value }, false)
+        (value: WebsocketNumberPair | [number, number]) =>
+          useCameraSettingsStore().changeCurrentPipelineSetting({ contourPerimeter: normalizeNumberPair(value) }, false)
       "
     />
     <pv-slider
@@ -133,7 +159,8 @@ const interactiveCols = computed(() =>
       :max="100"
       :slider-cols="interactiveCols"
       @update:modelValue="
-        (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourSpecklePercentage: value }, false)
+        (value: number) =>
+          useCameraSettingsStore().changeCurrentPipelineSetting({ contourSpecklePercentage: value }, false)
       "
     />
     <template v-if="currentPipelineSettings.pipelineType === PipelineType.Reflective">
@@ -146,7 +173,8 @@ const interactiveCols = computed(() =>
         :step="0.1"
         :slider-cols="interactiveCols"
         @update:modelValue="
-          (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourFilterRangeX: value }, false)
+          (value: number) =>
+            useCameraSettingsStore().changeCurrentPipelineSetting({ contourFilterRangeX: value }, false)
         "
       />
       <pv-slider
@@ -158,7 +186,8 @@ const interactiveCols = computed(() =>
         :step="0.1"
         :slider-cols="interactiveCols"
         @update:modelValue="
-          (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourFilterRangeY: value }, false)
+          (value: number) =>
+            useCameraSettingsStore().changeCurrentPipelineSetting({ contourFilterRangeY: value }, false)
         "
       />
       <pv-select
@@ -166,9 +195,14 @@ const interactiveCols = computed(() =>
         label="Target Grouping"
         tooltip="Whether or not every two targets are paired with each other (good for e.g. 2019 targets)"
         :select-cols="interactiveCols"
-        :items="['Single', 'Dual', 'Two or More']"
+        :items="[
+          { value: ContourGroupingMode.Single, name: 'Single' },
+          { value: ContourGroupingMode.Dual, name: 'Dual' },
+          { value: ContourGroupingMode.TwoOrMore, name: 'Two or More' }
+        ]"
         @update:modelValue="
-          (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourGroupingMode: value }, false)
+          (value: ContourGroupingMode) =>
+            useCameraSettingsStore().changeCurrentPipelineSetting({ contourGroupingMode: value }, false)
         "
       />
       <pv-select
@@ -176,10 +210,17 @@ const interactiveCols = computed(() =>
         label="Target Intersection"
         tooltip="If target grouping is in dual mode it will use this dropdown to decide how targets are grouped with adjacent targets"
         :select-cols="interactiveCols"
-        :items="['None', 'Up', 'Down', 'Left', 'Right']"
+        :items="[
+          { value: ContourIntersection.None, name: 'None' },
+          { value: ContourIntersection.Up, name: 'Up' },
+          { value: ContourIntersection.Down, name: 'Down' },
+          { value: ContourIntersection.Left, name: 'Left' },
+          { value: ContourIntersection.Right, name: 'Right' }
+        ]"
         :disabled="useCameraSettingsStore().currentPipelineSettings.contourGroupingMode === 0"
         @update:modelValue="
-          (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourIntersection: value }, false)
+          (value: ContourIntersection) =>
+            useCameraSettingsStore().changeCurrentPipelineSetting({ contourIntersection: value }, false)
         "
       />
     </template>
@@ -189,9 +230,14 @@ const interactiveCols = computed(() =>
         label="Target Shape"
         tooltip="The shape of targets to look for"
         :select-cols="interactiveCols"
-        :items="['Circle', 'Polygon', 'Triangle', 'Quadrilateral']"
+        :items="[
+          { value: ContourShape.Circle, name: 'Circle' },
+          { value: ContourShape.Polygon, name: 'Polygon' },
+          { value: ContourShape.Triangle, name: 'Triangle' },
+          { value: ContourShape.Quadrilateral, name: 'Quadrilateral' }
+        ]"
         @update:modelValue="
-          (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourShape: value }, false)
+          (value: ContourShape) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourShape: value }, false)
         "
       />
       <pv-slider
@@ -204,7 +250,7 @@ const interactiveCols = computed(() =>
         :max="100"
         :slider-cols="interactiveCols"
         @update:modelValue="
-          (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ accuracyPercentage: value }, false)
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ accuracyPercentage: value }, false)
         "
       />
       <pv-slider
@@ -217,7 +263,8 @@ const interactiveCols = computed(() =>
         :max="100"
         :slider-cols="interactiveCols"
         @update:modelValue="
-          (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ circleDetectThreshold: value }, false)
+          (value: number) =>
+            useCameraSettingsStore().changeCurrentPipelineSetting({ circleDetectThreshold: value }, false)
         "
       />
       <pv-slider
@@ -229,7 +276,7 @@ const interactiveCols = computed(() =>
         :max="100"
         :slider-cols="interactiveCols"
         @update:modelValue="
-          (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ maxCannyThresh: value }, false)
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ maxCannyThresh: value }, false)
         "
       />
       <pv-slider
@@ -241,7 +288,7 @@ const interactiveCols = computed(() =>
         :max="100"
         :slider-cols="interactiveCols"
         @update:modelValue="
-          (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ circleAccuracy: value }, false)
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ circleAccuracy: value }, false)
         "
       />
       <pv-range-slider
@@ -253,7 +300,8 @@ const interactiveCols = computed(() =>
         :max="100"
         :slider-cols="interactiveCols"
         @update:modelValue="
-          (value) => useCameraSettingsStore().changeCurrentPipelineSetting({ contourRadius: value }, false)
+          (value: WebsocketNumberPair | [number, number]) =>
+            useCameraSettingsStore().changeCurrentPipelineSetting({ contourRadius: normalizeNumberPair(value) }, false)
         "
       />
     </template>

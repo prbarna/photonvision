@@ -17,10 +17,6 @@
 
 package org.photonvision.vision.camera.USBCameras;
 
-import edu.wpi.first.cameraserver.CameraServer;
-import edu.wpi.first.cscore.UsbCamera;
-import edu.wpi.first.cscore.VideoException;
-import edu.wpi.first.cscore.VideoProperty;
 import java.util.*;
 import org.photonvision.common.configuration.CameraConfiguration;
 import org.photonvision.common.hardware.Platform;
@@ -33,6 +29,10 @@ import org.photonvision.vision.frame.FrameProvider;
 import org.photonvision.vision.frame.provider.USBFrameProvider;
 import org.photonvision.vision.processes.VisionSource;
 import org.photonvision.vision.processes.VisionSourceSettables;
+import org.wpilib.vision.camera.UsbCamera;
+import org.wpilib.vision.camera.VideoException;
+import org.wpilib.vision.camera.VideoProperty;
+import org.wpilib.vision.stream.CameraServer;
 
 public class USBCameraSource extends VisionSource {
     private final Logger logger;
@@ -41,8 +41,8 @@ public class USBCameraSource extends VisionSource {
     protected FrameProvider usbFrameProvider;
 
     private void onCameraConnected() {
-        // Aid to the development team - record the properties available for whatever the user plugged
-        // in
+        // Aid to the development team - record the properties available for whatever the user
+        // plugged in
         printCameraProperaties();
 
         settables.onCameraConnected();
@@ -67,8 +67,8 @@ public class USBCameraSource extends VisionSource {
         // if (config.usbPID <= 0) config.usbPID = this.camera.getInfo().productId;
 
         // TODO - why do we delegate this to USBCameraSource? Quirks are part of the CameraConfig??
-        // also TODO - is the config's saved usb info a reasonable guess for quirk detection? seems like
-        // yes to me...
+        // also TODO - is the config's saved usb info a reasonable guess for quirk detection? seems
+        // like yes to me...
         if (getCameraConfiguration().cameraQuirks == null) {
             int vid =
                     (config.matchedCameraInfo instanceof PVUsbCameraInfo cameraInfo)
@@ -84,10 +84,12 @@ public class USBCameraSource extends VisionSource {
         }
 
         if (getCameraConfiguration().cameraQuirks.hasQuirks()) {
-            logger.info("Quirky camera detected: " + getCameraConfiguration().cameraQuirks.baseName);
+            logger.info(
+                    "Quirky camera detected: " + getCameraConfiguration().cameraQuirks.baseName);
         }
 
-        var cameraBroken = getCameraConfiguration().cameraQuirks.hasQuirk(CameraQuirk.CompletelyBroken);
+        var cameraBroken =
+                getCameraConfiguration().cameraQuirks.hasQuirk(CameraQuirk.CompletelyBroken);
 
         if (cameraBroken) {
             // Known issues - Disable this camera
@@ -151,6 +153,9 @@ public class USBCameraSource extends VisionSource {
             settables = new InnoOV9281CameraSettables(config, camera);
         } else if (quirks.hasQuirk(CameraQuirk.See3Cam_24CUG)) {
             settables = new See3Cam24CUGSettables(config, camera);
+        } else if (quirks.hasQuirk(CameraQuirk.ThriftyOV9281Controls)) {
+            logger.debug("Using Thrifty OV9281 Settables");
+            settables = new ThriftyOV9281CameraSettables(config, camera);
         } else {
             logger.debug("Using Generic USB Cam Settables");
             settables = new GenericUSBCameraSettables(config, camera);
@@ -160,8 +165,8 @@ public class USBCameraSource extends VisionSource {
     }
 
     /**
-     * Must be called after createSettables Using the current config/camera and modified quirks, make
-     * a new settables
+     * Must be called after createSettables Using the current config/camera and modified quirks,
+     * make a new settables
      */
     public void remakeSettables() {
         var oldConfig = this.cameraConfiguration;

@@ -17,14 +17,15 @@
 
 package org.photonvision.vision.processes;
 
-import edu.wpi.first.cscore.VideoMode;
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.List;
 import org.opencv.core.Size;
 import org.photonvision.common.configuration.CameraConfiguration;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.Logger;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.frame.FrameStaticProperties;
+import org.wpilib.vision.camera.VideoMode;
 
 public abstract class VisionSourceSettables {
     protected Logger logger;
@@ -34,11 +35,12 @@ public abstract class VisionSourceSettables {
     protected VisionSourceSettables(CameraConfiguration configuration) {
         this.configuration = configuration;
         this.logger =
-                new Logger(VisionSourceSettables.class, configuration.nickname, LogGroup.VisionModule);
+                new Logger(
+                        VisionSourceSettables.class, configuration.nickname, LogGroup.VisionModule);
     }
 
     protected FrameStaticProperties frameStaticProperties = null;
-    protected HashMap<Integer, VideoMode> videoModes = new HashMap<>();
+    protected List<VideoMode> videoModes = new ArrayList<>();
 
     public CameraConfiguration getConfiguration() {
         return configuration;
@@ -48,7 +50,8 @@ public abstract class VisionSourceSettables {
     protected boolean cameraPropertiesCached = false;
 
     /**
-     * Runs exactly once the first time that the underlying device goes from disconnected to connected
+     * Runs exactly once the first time that the underlying device goes from disconnected to
+     * connected
      */
     public void onCameraConnected() {
         cameraPropertiesCached = true;
@@ -99,12 +102,11 @@ public abstract class VisionSourceSettables {
 
     protected abstract void setVideoModeInternal(VideoMode videoMode);
 
-    @SuppressWarnings("unused")
     public void setVideoModeIndex(int index) {
         setVideoMode(videoModes.get(index));
     }
 
-    public abstract HashMap<Integer, VideoMode> getAllVideoModes();
+    public abstract List<VideoMode> getAllVideoModes();
 
     public double getFOV() {
         return configuration.FOV;
@@ -121,8 +123,8 @@ public abstract class VisionSourceSettables {
         calculateFrameStaticProps();
     }
 
-    public void removeCalibration(Size unrotatedImageSize) {
-        configuration.removeCalibration(unrotatedImageSize);
+    public void removeCalibration(Size resolution) {
+        configuration.removeCalibration(resolution);
         calculateFrameStaticProps();
     }
 
@@ -135,8 +137,8 @@ public abstract class VisionSourceSettables {
                         configuration.calibrations.stream()
                                 .filter(
                                         it ->
-                                                it.unrotatedImageSize.width == videoMode.width
-                                                        && it.unrotatedImageSize.height == videoMode.height)
+                                                it.resolution.width == videoMode.width
+                                                        && it.resolution.height == videoMode.height)
                                 .findFirst()
                                 .orElse(null));
     }

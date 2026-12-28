@@ -17,18 +17,23 @@
 
 package org.photonvision.vision.processes;
 
-import edu.wpi.first.cscore.CameraServerJNI;
-import edu.wpi.first.cscore.VideoException;
-import edu.wpi.first.math.util.Units;
+import io.avaje.jsonb.Json;
 import io.javalin.websocket.WsContext;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiConsumer;
 import org.opencv.core.Size;
 import org.photonvision.common.configuration.CameraConfiguration;
-import org.photonvision.common.configuration.ConfigManager;
+import org.photonvision.common.configuration.ConfigProvider;
 import org.photonvision.common.dataflow.CVPipelineResultConsumer;
 import org.photonvision.common.dataflow.DataChangeService;
 import org.photonvision.common.dataflow.DataChangeService.SubscriberHandle;
@@ -42,6 +47,7 @@ import org.photonvision.common.hardware.HardwareManager;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.Logger;
 import org.photonvision.common.util.SerializationUtils;
+import org.photonvision.common.util.file.FileUtils;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.camera.CameraQuirk;
 import org.photonvision.vision.camera.CameraType;
@@ -57,6 +63,8 @@ import org.photonvision.vision.pipeline.UICalibrationData;
 import org.photonvision.vision.pipeline.result.CVPipelineResult;
 import org.photonvision.vision.target.TargetModel;
 import org.photonvision.vision.target.TrackedTarget;
+import org.wpilib.vision.camera.CameraServerJNI;
+import org.wpilib.vision.camera.VideoException;
 
 /**
  * This is the God Class
@@ -64,7 +72,7 @@ import org.photonvision.vision.target.TrackedTarget;
  * <p>VisionModule has a pipeline manager, vision runner, and data providers. The data providers
  * provide info on settings changes. VisionModuleManager holds a list of all current vision modules.
  */
-public class VisionModule {
+public class VisionModule implements AutoCloseable {
     private final Logger logger;
     protected final PipelineManager pipelineManager;
     protected final VisionSource visionSource;
@@ -73,8 +81,7 @@ public class VisionModule {
     private final VisionModuleChangeSubscriber changeSubscriber;
     private final SubscriberHandle changeSubscriberHandle;
     private final LinkedList<CVPipelineResultConsumer> resultConsumers = new LinkedList<>();
-    // Raw result consumers run before any drawing has been done by the
-    // OutputStreamPipeline
+    // Raw result consumers run before any drawing has been done by the OutputStreamPipeline
     private final LinkedList<BiConsumer<Frame, List<TrackedTarget>>> streamResultConsumers =
             new LinkedList<>();
     private final NTDataPublisher ntConsumer;
@@ -88,6 +95,7 @@ public class VisionModule {
     private int outputStreamPort = -1;
 
     private int fpsLimit = -1;
+    private boolean enabled = true;
 
     FileSaveFrameConsumer inputFrameSaver;
     FileSaveFrameConsumer outputFrameSaver;
@@ -97,7 +105,14 @@ public class VisionModule {
 
     boolean mismatch;
 
-    public VisionModule(PipelineManager pipelineManager, VisionSource visionSource) {
+    // The most recently computed calibration, kept for inspection from the UI
+    private volatile CameraCalibrationCoefficients pendingCalibration = null;
+    private volatile Path pendingImageDir = null;
+
+    public VisionModule(
+            PipelineManager pipelineManager,
+            VisionSource visionSource,
+            Collection<CVPipelineResultConsumer> extraConsumers) {
         logger =
                 new Logger(
                         VisionModule.class,
@@ -137,7 +152,8 @@ public class VisionModule {
                         this::consumeResult,
                         this.cameraQuirks,
                         getChangeSubscriber(),
-                        this::getFPSLimit);
+                        this::getFPSLimit,
+                        this::getEnabled);
         this.streamRunnable = new StreamRunnable(new OutputStreamPipeline());
         changeSubscriberHandle = DataChangeService.getInstance().addSubscriber(changeSubscriber);
 
@@ -153,36 +169,48 @@ public class VisionModule {
                         pipelineManager::getDriverMode,
                         this::setDriverMode,
                         this::getFPSLimit,
-                        this::setFPSLimit);
-        uiDataConsumer = new UIDataPublisher(visionSource.getSettables().getConfiguration().uniqueName);
+                        this::setFPSLimit,
+                        this::getEnabled,
+                        this::setEnabled);
+        uiDataConsumer =
+                new UIDataPublisher(visionSource.getSettables().getConfiguration().uniqueName);
         statusLEDsConsumer =
                 new StatusLEDConsumer(visionSource.getSettables().getConfiguration().uniqueName);
-        addResultConsumer(ntConsumer);
-        addResultConsumer(uiDataConsumer);
-        addResultConsumer(statusLEDsConsumer);
-        addResultConsumer(
+        resultConsumers.add(ntConsumer);
+        resultConsumers.add(uiDataConsumer);
+        resultConsumers.add(statusLEDsConsumer);
+        resultConsumers.add(
                 (result) ->
-                        lastPipelineResultBestTarget = result.hasTargets() ? result.targets.get(0) : null);
+                        lastPipelineResultBestTarget =
+                                result.hasTargets() ? result.targets.get(0) : null);
+        resultConsumers.addAll(extraConsumers);
 
         // Sync VisionModule state with the first pipeline index
         setPipeline(visionSource.getSettables().getConfiguration().currentPipelineIndex);
 
         // Set vendor FOV
         if (isVendorCamera()) {
-            var fov = ConfigManager.getInstance().getConfig().getHardwareConfig().vendorFOV;
+            var fov = ConfigProvider.getInstance().getConfig().getHardwareConfig().vendorFOV;
             logger.info("Setting FOV of vendor camera to " + fov);
             visionSource.getSettables().setFOV(fov);
         }
 
-        // Configure LED's if supported by the underlying hardware
-        if (HardwareManager.getInstance().visionLED != null && this.camShouldControlLEDs()) {
+        // Configure LED's if supported by the underlying hardware.
+        if (this.camShouldControlLEDs()) {
             HardwareManager.getInstance()
                     .visionLED
-                    .setPipelineModeSupplier(() -> pipelineManager.getCurrentPipelineSettings().ledMode);
+                    .ifPresent(
+                            (visionLED) ->
+                                    visionLED.setPipelineModeSupplier(
+                                            () ->
+                                                    pipelineManager.getCurrentPipelineSettings()
+                                                            .ledMode));
             setVisionLEDs(pipelineManager.getCurrentPipelineSettings().ledMode);
         }
 
+        getCameraConfiguration().deactivated = false;
         saveAndBroadcastAll();
+        start();
     }
 
     private void createStreams() {
@@ -205,10 +233,12 @@ public class VisionModule {
         String camHostname = CameraServerJNI.getHostname();
         inputVideoStreamer =
                 new MJPGFrameConsumer(
-                        camHostname + "_Port_" + inputStreamPort + "_Input_MJPEG_Server", inputStreamPort);
+                        camHostname + "_Port_" + inputStreamPort + "_Input_MJPEG_Server",
+                        inputStreamPort);
         outputVideoStreamer =
                 new MJPGFrameConsumer(
-                        camHostname + "_Port_" + outputStreamPort + "_Output_MJPEG_Server", outputStreamPort);
+                        camHostname + "_Port_" + outputStreamPort + "_Output_MJPEG_Server",
+                        outputStreamPort);
     }
 
     private void recreateStreamResultConsumers() {
@@ -245,11 +275,16 @@ public class VisionModule {
         }
 
         public void updateData(
-                Frame inputOutputFrame, AdvancedPipelineSettings settings, List<TrackedTarget> targets) {
+                Frame inputOutputFrame,
+                AdvancedPipelineSettings settings,
+                List<TrackedTarget> targets) {
             synchronized (frameLock) {
                 if (shouldRun && this.latestFrame != null) {
                     logger.trace("Fell behind; releasing last unused Mats");
                     this.latestFrame.release();
+                    if (this.targets != null) {
+                        this.targets.forEach(TrackedTarget::release);
+                    }
                 }
 
                 this.latestFrame = inputOutputFrame;
@@ -257,10 +292,6 @@ public class VisionModule {
                 this.targets = targets;
 
                 shouldRun = inputOutputFrame != null;
-                // && inputOutputFrame.colorImage != null
-                // && !inputOutputFrame.colorImage.getMat().empty()
-                // && inputOutputFrame.processedImage != null
-                // && !inputOutputFrame.processedImage.getMat().empty();
             }
         }
 
@@ -283,17 +314,21 @@ public class VisionModule {
                 }
                 if (shouldRun) {
                     try {
-                        CVPipelineResult osr = outputStreamPipeline.process(m_frame, settings, targets);
+                        CVPipelineResult osr =
+                                outputStreamPipeline.process(m_frame, settings, targets);
                         consumeResults(m_frame, targets);
-
                     } catch (Exception e) {
                         // Never die
                         logger.error("Exception while running stream runnable!", e);
-                    }
-                    try {
-                        m_frame.release();
-                    } catch (Exception e) {
-                        logger.error("Exception freeing frames", e);
+                    } finally {
+                        if (targets != null) {
+                            targets.forEach(TrackedTarget::release);
+                        }
+                        try {
+                            m_frame.release();
+                        } catch (Exception e) {
+                            logger.error("Exception freeing frames", e);
+                        }
                     }
                 } else {
                     // busy wait! hurray!
@@ -308,14 +343,12 @@ public class VisionModule {
         }
     }
 
-    public void start() {
-        visionSource.cameraConfiguration.deactivated = false;
+    private void start() {
         visionRunner.startProcess();
         streamRunnable.start();
     }
 
-    public void stop() {
-        visionSource.cameraConfiguration.deactivated = true;
+    private void stop() {
         visionRunner.stopProcess();
 
         try {
@@ -324,21 +357,12 @@ public class VisionModule {
         } catch (InterruptedException e) {
             logger.error("Exception killing process thread", e);
         }
-
-        visionSource.release();
-
-        inputVideoStreamer.close();
-        outputVideoStreamer.close();
-        inputFrameSaver.close();
-        outputFrameSaver.close();
-
-        changeSubscriberHandle.stop();
-        setVisionLEDs(false);
     }
 
     public void setFov(double fov) {
         var settables = visionSource.getSettables();
-        logger.trace(() -> "Setting " + settables.getConfiguration().nickname + ") FOV (" + fov + ")");
+        logger.trace(
+                () -> "Setting " + settables.getConfiguration().nickname + ") FOV (" + fov + ")");
 
         // Only set FOV if we have no vendor JSON, and we aren't using a PiCAM
         if (isVendorCamera()) {
@@ -366,12 +390,19 @@ public class VisionModule {
         pipelineManager.setDriverMode(isDriverMode);
         setVisionLEDs(!isDriverMode);
         setPipeline(
-                isDriverMode ? PipelineManager.DRIVERMODE_INDEX : pipelineManager.getRequestedIndex());
+                isDriverMode
+                        ? PipelineManager.DRIVERMODE_INDEX
+                        : pipelineManager.getRequestedIndex());
         saveAndBroadcastAll();
     }
 
     public void startCalibration(UICalibrationData data) {
+        if (pendingCalibration != null) pendingCalibration.release();
+        pendingCalibration = null;
+        deletePendingImageDir();
+
         var settings = pipelineManager.calibration3dPipeline.getSettings();
+        settings.autoCalibrate = data.autoCalibrate;
 
         var videoMode = visionSource.getSettables().getAllVideoModes().get(data.videoModeIndex);
         var resolution = new Size(videoMode.width, videoMode.height);
@@ -383,8 +414,8 @@ public class VisionModule {
                         + data.videoModeIndex
                         + " and settings "
                         + data);
-        settings.gridSize = Units.inchesToMeters(data.squareSizeIn);
-        settings.markerSize = Units.inchesToMeters(data.markerSizeIn);
+        settings.gridSize = data.squareSizeMeters;
+        settings.markerSize = data.markerSizeMeters;
         settings.boardHeight = data.patternHeight;
         settings.boardWidth = data.patternWidth;
         settings.boardType = data.boardType;
@@ -419,25 +450,123 @@ public class VisionModule {
         pipelineManager.calibration3dPipeline.takeSnapshot();
     }
 
-    public CameraCalibrationCoefficients endCalibration() {
-        var ret =
-                pipelineManager.calibration3dPipeline.tryCalibration(
-                        ConfigManager.getInstance()
-                                .getCalibrationImageSavePathWithRes(
-                                        pipelineManager.calibration3dPipeline.getSettings().resolution,
-                                        visionSource.getCameraConfiguration().uniqueName));
-        pipelineManager.setCalibrationMode(false);
+    /**
+     * Computes a calibration from the currently collected snapshots without committing it.
+     *
+     * @return The computed calibration result, or null if the computation failed
+     */
+    public CameraCalibrationCoefficients computeCalibration() {
+        if (pipelineManager.getCurrentPipelineIndex() != PipelineManager.CAL_3D_INDEX) {
+            throw new IllegalStateException("Camera is not in calibration mode");
+        }
 
-        setPipeline(pipelineManager.getRequestedIndex());
+        final Path imageSavePath;
+        try {
+            imageSavePath =
+                    ConfigProvider.getInstance()
+                            .createPreliminaryCalibrationImageDir(
+                                    visionSource.getCameraConfiguration().uniqueName);
+        } catch (IOException e) {
+            throw new IllegalStateException(
+                    "Could not create a temporary directory for preliminary calibration images", e);
+        }
+
+        var ret = pipelineManager.calibration3dPipeline.tryCalibration(imageSavePath);
+        if (ret != null) {
+            // Only replace the previous pending result once the new solve has succeeded
+            deletePendingImageDir();
+            pendingImageDir = imageSavePath;
+            if (pendingCalibration != null) pendingCalibration.release();
+            pendingCalibration = ret;
+        } else {
+            FileUtils.deleteDirectory(imageSavePath);
+        }
+        return ret;
+    }
+
+    /**
+     * Calls {@link #computeCalibration()} and commits the calibration.
+     *
+     * @return The committed calibration, or null if the computation failed
+     */
+    public CameraCalibrationCoefficients commitCalibration() {
+        var ret = computeCalibration();
+
+        pendingCalibration = null;
+        var imageDir = pendingImageDir;
+        pendingImageDir = null;
 
         if (ret != null) {
             logger.debug("Saving calibration...");
+            movePendingSnapshotImages(ret, imageDir);
             visionSource.getSettables().addCalibration(ret);
         } else {
             logger.error("Calibration failed...");
+            // We only want to release the pending calibration when compute fails
+            // since the endingCalibration and the ret object are the same
+            if (pendingCalibration != null) pendingCalibration.release();
         }
+        if (imageDir != null) {
+            FileUtils.deleteDirectory(imageDir);
+        }
+
+        pipelineManager.setCalibrationMode(false);
+        setPipeline(pipelineManager.getRequestedIndex());
         saveAndBroadcastAll();
         return ret;
+    }
+
+    /**
+     * Moves a committed calibration's snapshot images from their temporary directory to the
+     * persistent calibration image directory, updating the observations to point at the new
+     * locations.
+     */
+    private void movePendingSnapshotImages(CameraCalibrationCoefficients cal, Path tempImageDir) {
+        if (tempImageDir == null) return;
+
+        var persistentDir =
+                ConfigProvider.getInstance()
+                        .getCalibrationImageSavePathWithRes(
+                                cal.resolution, visionSource.getCameraConfiguration().uniqueName);
+
+        for (var observation : cal.observations) {
+            if (observation.snapshotDataLocation == null) continue;
+
+            var target = persistentDir.resolve(observation.snapshotName);
+            try {
+                Files.move(
+                        observation.snapshotDataLocation,
+                        target,
+                        StandardCopyOption.REPLACE_EXISTING);
+                observation.snapshotDataLocation = target;
+            } catch (IOException e) {
+                logger.error("Failed to move calibration snapshot image to " + target, e);
+            }
+        }
+    }
+
+    /** Aborts the calibration session and discards pending information. */
+    public void cancelCalibration() {
+        logger.info("Calibration canceled -- not computing or saving a result");
+        if (pendingCalibration != null) pendingCalibration.release();
+        pendingCalibration = null;
+        deletePendingImageDir();
+
+        pipelineManager.setCalibrationMode(false);
+        setPipeline(pipelineManager.getRequestedIndex());
+        saveAndBroadcastAll();
+    }
+
+    private void deletePendingImageDir() {
+        var dir = pendingImageDir;
+        pendingImageDir = null;
+        if (dir != null) {
+            FileUtils.deleteDirectory(dir);
+        }
+    }
+
+    public CameraCalibrationCoefficients getPendingCalibration() {
+        return pendingCalibration;
     }
 
     boolean setPipeline(int index) {
@@ -465,13 +594,13 @@ public class VisionModule {
                             pipelineSettings.cameraExposureRaw = 10; // reasonable default
                     }
 
+                    settables.setExposureRaw(pipelineSettings.cameraExposureRaw);
                     try {
                         settables.setAutoExposure(pipelineSettings.cameraAutoExposure);
                     } catch (VideoException e) {
                         logger.error("Unable to set camera auto exposure!");
                         logger.error(e.toString());
                     }
-                    settables.setExposureRaw(pipelineSettings.cameraExposureRaw);
                     if (cameraQuirks.hasQuirk(CameraQuirk.Gain)) {
                         // If the gain is disabled for some reason, re-enable it
                         if (pipelineSettings.cameraGain == -1) pipelineSettings.cameraGain = 75;
@@ -482,8 +611,10 @@ public class VisionModule {
 
                     if (cameraQuirks.hasQuirk(CameraQuirk.AwbRedBlueGain)) {
                         // If the AWB gains are disabled for some reason, re-enable it
-                        if (pipelineSettings.cameraRedGain == -1) pipelineSettings.cameraRedGain = 11;
-                        if (pipelineSettings.cameraBlueGain == -1) pipelineSettings.cameraBlueGain = 20;
+                        if (pipelineSettings.cameraRedGain == -1)
+                            pipelineSettings.cameraRedGain = 11;
+                        if (pipelineSettings.cameraBlueGain == -1)
+                            pipelineSettings.cameraBlueGain = 20;
                         settables.setRedGain(Math.max(0, pipelineSettings.cameraRedGain));
                         settables.setBlueGain(Math.max(0, pipelineSettings.cameraBlueGain));
                     } else {
@@ -497,30 +628,33 @@ public class VisionModule {
 
                     setVisionLEDs(pipelineSettings.ledMode);
 
-                    settables.getConfiguration().currentPipelineIndex = pipelineManager.getRequestedIndex();
+                    settables.getConfiguration().currentPipelineIndex =
+                            pipelineManager.getRequestedIndex();
                 });
 
         return true;
     }
 
     private boolean camShouldControlLEDs() {
-        // Heuristic - if the camera has a known FOV or is a piCam, assume it's in use
-        // for
-        // vision processing, and should command stuff to the LED's.
-        // TODO: Make LED control a property of the camera itself and controllable in
-        // the UI.
+        // Heuristic - if the camera has a known FOV or is a piCam, assume it's in use for vision
+        // processing, and should command stuff to the LED's.
+        // TODO: Make LED control a property of the camera itself and controllable in the UI.
         return isVendorCamera();
     }
 
     private void setVisionLEDs(boolean on) {
-        if (camShouldControlLEDs() && HardwareManager.getInstance().visionLED != null)
-            HardwareManager.getInstance().visionLED.setState(on);
+        if (camShouldControlLEDs()) {
+            HardwareManager.getInstance()
+                    .visionLED
+                    .ifPresent((visionLED) -> visionLED.setState(on));
+        }
     }
 
     public void saveModule() {
-        ConfigManager.getInstance()
+        ConfigProvider.getInstance()
                 .saveModule(
-                        getStateAsCameraConfig(), visionSource.getSettables().getConfiguration().uniqueName);
+                        getStateAsCameraConfig(),
+                        visionSource.getSettables().getConfiguration().uniqueName);
     }
 
     public void saveAndBroadcastAll() {
@@ -529,20 +663,22 @@ public class VisionModule {
                 .publishEvent(
                         new OutgoingUIEvent<>(
                                 "fullsettings",
-                                UIPhotonConfiguration.programStateToUi(ConfigManager.getInstance().getConfig())));
+                                UIPhotonConfiguration.programStateToUi(
+                                        ConfigProvider.getInstance().getConfig())));
     }
+
+    @Json
+    record SelectivePipelineUpdate(
+            String cameraUniqueName, Map<String, Object> mutatePipelineSettings) {}
 
     void saveAndBroadcastSelective(WsContext originContext, String propertyName, Object value) {
         logger.trace("Broadcasting PSC mutation - " + propertyName + ": " + value);
         saveModule();
 
-        HashMap<String, Object> map = new HashMap<>();
-        HashMap<String, Object> subMap = new HashMap<>();
-        subMap.put(propertyName, value);
-        map.put("mutatePipelineSettings", subMap);
-
+        var settings = Collections.singletonMap(propertyName, value);
+        var update = new SelectivePipelineUpdate(uniqueName(), settings);
         DataChangeService.getInstance()
-                .publishEvent(new OutgoingUIEvent<>("mutatePipeline", map, originContext));
+                .publishEvent(new OutgoingUIEvent<>("mutatePipeline", update, originContext));
     }
 
     public void setCameraNickname(String newName) {
@@ -576,29 +712,29 @@ public class VisionModule {
         ret.maxWhiteBalanceTemp = visionSource.getSettables().getMaxWhiteBalanceTemp();
 
         ret.deactivated = config.deactivated;
+        ret.isEnabled = getEnabled();
 
         ret.mismatch = this.mismatch;
 
         ret.fpsLimit = this.fpsLimit;
 
         // TODO refactor into helper method
-        var temp = new HashMap<Integer, HashMap<String, Object>>();
+        var temp = new ArrayList<Map<String, Object>>();
         var videoModes = visionSource.getSettables().getAllVideoModes();
 
-        for (var k : videoModes.entrySet()) {
+        for (var videoMode : videoModes) {
             var internalMap = new HashMap<String, Object>();
 
-            internalMap.put("width", k.getValue().width);
-            internalMap.put("height", k.getValue().height);
-            internalMap.put("fps", k.getValue().fps);
+            internalMap.put("width", videoMode.width);
+            internalMap.put("height", videoMode.height);
+            internalMap.put("fps", videoMode.fps);
             internalMap.put(
                     "pixelFormat",
-                    ((k.getValue() instanceof LibcameraGpuSource.FPSRatedVideoMode)
-                                    ? "kPicam"
-                                    : k.getValue().pixelFormat.toString())
-                            .substring(1)); // Remove the k prefix
+                    ((videoMode instanceof LibcameraGpuSource.FPSRatedVideoMode)
+                            ? "Picam"
+                            : videoMode.pixelFormat.toString()));
 
-            temp.put(k.getKey(), internalMap);
+            temp.add(internalMap);
         }
 
         if (videoModes.size() == 0) {
@@ -615,7 +751,7 @@ public class VisionModule {
                         .toList();
 
         ret.isFovConfigurable =
-                !(ConfigManager.getInstance().getConfig().getHardwareConfig().hasPresetFOV());
+                !(ConfigProvider.getInstance().getConfig().getHardwareConfig().hasPresetFOV());
 
         ret.isConnected = visionSource.getFrameProvider().isConnected();
         ret.hasConnected = visionSource.getFrameProvider().hasConnected();
@@ -645,6 +781,25 @@ public class VisionModule {
         return fpsLimit;
     }
 
+    /**
+     * Sets whether the camera is enabled/disabled, disabling the camera allows you to reduce util
+     * while keeping the vision runner up for fast toggling.
+     */
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+        saveAndBroadcastAll();
+    }
+
+    /**
+     * Gets whether the camera is enabled or disabled, if disabled the vision runner will still be
+     * running but the camera will not capture frames, allowing for fast toggling.
+     *
+     * @return the enabled state of the camera
+     */
+    public boolean getEnabled() {
+        return enabled;
+    }
+
     public CameraConfiguration getStateAsCameraConfig() {
         var config = visionSource.getSettables().getConfiguration();
         config.setPipelineSettings(pipelineManager.userPipelineSettings);
@@ -652,10 +807,6 @@ public class VisionModule {
         config.currentPipelineIndex = Math.max(pipelineManager.getRequestedIndex(), -1);
 
         return config;
-    }
-
-    public void addResultConsumer(CVPipelineResultConsumer dataConsumer) {
-        resultConsumers.add(dataConsumer);
     }
 
     private void consumeResult(CVPipelineResult result) {
@@ -700,7 +851,7 @@ public class VisionModule {
 
     public void addCalibrationToConfig(CameraCalibrationCoefficients newCalibration) {
         if (newCalibration != null) {
-            logger.info("Got new calibration for " + newCalibration.unrotatedImageSize);
+            logger.info("Got new calibration for " + newCalibration.resolution);
             visionSource.getSettables().addCalibration(newCalibration);
         } else {
             logger.error("Got null calibration?");
@@ -709,9 +860,22 @@ public class VisionModule {
         saveAndBroadcastAll();
     }
 
-    public void removeCalibrationFromConfig(Size unrotatedImageSize) {
-        if (unrotatedImageSize != null) {
-            visionSource.getSettables().removeCalibration(unrotatedImageSize);
+    public void removeCalibrationFromConfig(Size resolution) {
+        if (resolution != null) {
+            var settables = visionSource.getSettables();
+            var videoModes = settables.getAllVideoModes();
+            for (var pipelineSettings : pipelineManager.userPipelineSettings) {
+                if (pipelineSettings instanceof AdvancedPipelineSettings settings) {
+                    int index = settings.cameraVideoModeIndex;
+                    if (index >= 0 && index < videoModes.size()) {
+                        var mode = videoModes.get(index);
+                        if (mode.width == resolution.width && mode.height == resolution.height) {
+                            settings.solvePNPEnabled = false;
+                        }
+                    }
+                }
+            }
+            settables.removeCalibration(resolution);
         } else {
             logger.error("Got null size?");
         }
@@ -724,7 +888,7 @@ public class VisionModule {
      *
      * @param quirksToChange map of true/false for quirks we should change
      */
-    public void changeCameraQuirks(HashMap<CameraQuirk, Boolean> quirksToChange) {
+    public void changeCameraQuirks(Map<CameraQuirk, Boolean> quirksToChange) {
         visionSource.getCameraConfiguration().cameraQuirks.updateQuirks(quirksToChange);
         visionSource.remakeSettables();
         saveAndBroadcastAll();
@@ -736,5 +900,31 @@ public class VisionModule {
 
     public CameraConfiguration getCameraConfiguration() {
         return this.visionSource.cameraConfiguration;
+    }
+
+    @Override
+    public void close() {
+        if (visionRunner.isRunning()) {
+            stop();
+        }
+
+        // Ensure config is saved and synced before closing
+        saveAndBroadcastAll();
+
+        inputVideoStreamer.close();
+        outputVideoStreamer.close();
+        inputFrameSaver.close();
+        outputFrameSaver.close();
+
+        deletePendingImageDir();
+        if (pendingCalibration != null) pendingCalibration.release();
+
+        changeSubscriberHandle.stop();
+        setVisionLEDs(false);
+
+        visionRunner.close();
+        pipelineManager.close();
+        visionSource.close();
+        if (lastPipelineResultBestTarget != null) lastPipelineResultBestTarget.close();
     }
 }

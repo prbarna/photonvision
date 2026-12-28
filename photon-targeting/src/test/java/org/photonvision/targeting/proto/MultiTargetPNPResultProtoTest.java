@@ -19,13 +19,13 @@ package org.photonvision.targeting.proto;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import edu.wpi.first.math.geometry.Rotation3d;
-import edu.wpi.first.math.geometry.Transform3d;
-import edu.wpi.first.math.geometry.Translation3d;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.photonvision.targeting.MultiTargetPNPResult;
 import org.photonvision.targeting.PnpResult;
+import org.wpilib.math.geometry.Rotation3d;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.geometry.Translation3d;
 
 public class MultiTargetPNPResultProtoTest {
     @Test
@@ -39,7 +39,9 @@ public class MultiTargetPNPResultProtoTest {
         result =
                 new MultiTargetPNPResult(
                         new PnpResult(
-                                new Transform3d(new Translation3d(1, 2, 3), new Rotation3d(1, 2, 3)), 0.1),
+                                new Transform3d(
+                                        new Translation3d(1, 2, 3), new Rotation3d(1, 2, 3)),
+                                0.1),
                         List.of((short) 1, (short) 2, (short) 3));
         serializedResult = MultiTargetPNPResult.proto.createMessage();
         MultiTargetPNPResult.proto.pack(serializedResult, result);

@@ -30,7 +30,7 @@ import org.junitpioneer.jupiter.cartesian.CartesianTest.Enum;
 import org.opencv.core.Point;
 import org.opencv.core.Size;
 import org.photonvision.common.LoadJNI;
-import org.photonvision.common.configuration.ConfigManager;
+import org.photonvision.common.configuration.ConfigProvider;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.LogLevel;
 import org.photonvision.common.logging.Logger;
@@ -58,7 +58,7 @@ public class CalibrationRotationPipeTest {
         Logger.setLevel(LogGroup.Data, logLevel);
         Logger.setLevel(LogGroup.Config, logLevel);
         Logger.setLevel(LogGroup.General, logLevel);
-        ConfigManager.getInstance().load();
+        ConfigProvider.getInstance().load();
     }
 
     @Test
@@ -124,14 +124,12 @@ public class CalibrationRotationPipeTest {
                         List.of(),
                         new Size(),
                         1,
-                        CameraLensModel.LENSMODEL_OPENCV);
+                        CameraLensModel.LENSMODEL_OPENCV,
+                        null);
 
         FrameStaticProperties frameProps =
                 new FrameStaticProperties(
-                        (int) coeffs.unrotatedImageSize.width,
-                        (int) coeffs.unrotatedImageSize.height,
-                        66,
-                        coeffs);
+                        (int) coeffs.resolution.width, (int) coeffs.resolution.height, 66, coeffs);
 
         FrameStaticProperties rotatedFrameProps = frameProps.rotate(rot);
 
@@ -147,13 +145,19 @@ public class CalibrationRotationPipeTest {
         // and rotate them once distorted
         var rotatedDistortedPoints =
                 distortedOriginalPoints.stream()
-                        .map(it -> rot.rotatePoint(it, frameProps.imageWidth, frameProps.imageHeight))
+                        .map(
+                                it ->
+                                        rot.rotatePoint(
+                                                it, frameProps.imageWidth, frameProps.imageHeight))
                         .toList();
 
         // Now let's instead rotate then distort
         var rotatedOriginalPoints =
                 Arrays.stream(originalPoints)
-                        .map(it -> rot.rotatePoint(it, frameProps.imageWidth, frameProps.imageHeight))
+                        .map(
+                                it ->
+                                        rot.rotatePoint(
+                                                it, frameProps.imageWidth, frameProps.imageHeight))
                         .toList();
 
         var distortedRotatedPoints =
@@ -201,7 +205,8 @@ public class CalibrationRotationPipeTest {
                         List.of(),
                         new Size(),
                         1,
-                        CameraLensModel.LENSMODEL_OPENCV);
+                        CameraLensModel.LENSMODEL_OPENCV,
+                        null);
 
         // WHEN the camera calibration is rotated 180 degrees
         var coeffs2 = coeffs.rotateCoefficients(rot);
@@ -210,7 +215,7 @@ public class CalibrationRotationPipeTest {
         double[] rotatedCamMat = {fx, 0, res.width - cx, 0, fy, res.height - cy, 0, 0, 1};
         assertArrayEquals(rotatedCamMat, coeffs2.cameraIntrinsics.data);
         // AND the image size should be the same
-        assertEquals(res, coeffs2.unrotatedImageSize);
+        assertEquals(res, coeffs2.resolution);
 
         // WHEN the camera calibration is rotated 180 degrees
         var coeffs3 = coeffs2.rotateCoefficients(rot);
@@ -218,7 +223,7 @@ public class CalibrationRotationPipeTest {
         // THEN the camera matrix will be the same as the original
         assertArrayEquals(intrinsics, coeffs3.cameraIntrinsics.data);
         // AND the image size should be the same
-        assertEquals(res, coeffs2.unrotatedImageSize);
+        assertEquals(res, coeffs2.resolution);
     }
 
     @CartesianTest
@@ -248,7 +253,8 @@ public class CalibrationRotationPipeTest {
                         List.of(),
                         new Size(),
                         1,
-                        CameraLensModel.LENSMODEL_OPENCV);
+                        CameraLensModel.LENSMODEL_OPENCV,
+                        null);
         // WHEN A camera calibration is rotated 4 times
         for (int i = 0; i < 4; i++) {
             coeffs = coeffs.rotateCoefficients(rot);
@@ -289,7 +295,8 @@ public class CalibrationRotationPipeTest {
                         List.of(),
                         new Size(),
                         1,
-                        CameraLensModel.LENSMODEL_OPENCV);
+                        CameraLensModel.LENSMODEL_OPENCV,
+                        null);
 
         // Matt's lifecam pointing at a wall
         var distortedCorners =
@@ -314,8 +321,8 @@ public class CalibrationRotationPipeTest {
         var retRotated = pipe.run(List.of(new TrackedTarget(rotatedDistortedPoints)));
 
         var pose_base = ret.output.get(0).getBestCameraToTarget3d();
-        // So this is ostensibly a rotation about camera +Z,
-        // but this is actually camera +X for our AprilTag pipe since we rotate to stay in ""WPILib""".
+        // So this is ostensibly a rotation about camera +Z, but this is actually camera +X for our
+        // AprilTag pipe since we rotate to stay in ""WPILib""".
         // Negative to return to upright
         var pose_unrotated = retRotated.output.get(0).getBestCameraToTarget3d();
 

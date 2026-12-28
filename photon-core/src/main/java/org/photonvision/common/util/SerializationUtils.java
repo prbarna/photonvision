@@ -17,10 +17,10 @@
 
 package org.photonvision.common.util;
 
-import edu.wpi.first.math.geometry.Transform3d;
 import java.util.HashMap;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.Logger;
+import org.wpilib.math.geometry.Transform3d;
 
 public final class SerializationUtils {
     private static final Logger logger = new Logger(SerializationUtils.class, LogGroup.General);
@@ -30,9 +30,8 @@ public final class SerializationUtils {
         for (var field : src.getClass().getFields()) {
             try {
                 field.setAccessible(true);
-                if (!field
-                        .getType()
-                        .isEnum()) { // if the field is not an enum, get it based on the current pipeline
+                if (!field.getType().isEnum()) {
+                    // if the field is not an enum, get it based on the current pipeline
                     ret.put(field.getName(), field.get(src));
                 } else {
                     var ordinal = (Enum) field.get(src);

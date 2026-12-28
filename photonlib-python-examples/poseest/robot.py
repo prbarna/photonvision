@@ -26,47 +26,50 @@
 
 import drivetrain
 import wpilib
-import wpimath.geometry
+import wpimath
 from photonlibpy import PhotonCamera, PhotonPoseEstimator
-from robotpy_apriltag import AprilTagField, AprilTagFieldLayout
+from robotpy_fields import FieldId, get_field
 
-kRobotToCam = wpimath.geometry.Transform3d(
-    wpimath.geometry.Translation3d(0.5, 0.0, 0.5),
-    wpimath.geometry.Rotation3d.fromDegrees(0.0, -30.0, 0.0),
+kRobotToCam = wpimath.Transform3d(
+    wpimath.Translation3d(0.5, 0.0, 0.5),
+    wpimath.Rotation3d.from_degrees(0.0, -30.0, 0.0),
 )
 
 
 class MyRobot(wpilib.TimedRobot):
-    def robotInit(self) -> None:
+    def __init__(self) -> None:
         """Robot initialization function"""
+        super().__init__()
+
         self.controller = wpilib.XboxController(0)
         self.swerve = drivetrain.Drivetrain()
         self.cam = PhotonCamera("YOUR CAMERA NAME")
         self.camPoseEst = PhotonPoseEstimator(
-            AprilTagFieldLayout.loadField(AprilTagField.kDefaultField),
+            get_field(FieldId.DEFAULT_FIELD),  # type: ignore[attr-defined]
             kRobotToCam,
         )
 
-    def robotPeriodic(self) -> None:
+    def robot_periodic(self) -> None:
         for result in self.cam.getAllUnreadResults():
             camEstPose = self.camPoseEst.estimateCoprocMultiTagPose(result)
             if camEstPose is None:
                 camEstPose = self.camPoseEst.estimateLowestAmbiguityPose(result)
 
-            self.swerve.addVisionPoseEstimate(
-                camEstPose.estimatedPose, camEstPose.timestampSeconds
-            )
+            if camEstPose:
+                self.swerve.addVisionPoseEstimate(
+                    camEstPose.estimatedPose, camEstPose.timestampSeconds
+                )
 
         self.swerve.updateOdometry()
         self.swerve.log()
 
-    def teleopPeriodic(self) -> None:
-        xSpeed = -1.0 * self.controller.getLeftY() * drivetrain.kMaxSpeed
-        ySpeed = -1.0 * self.controller.getLeftX() * drivetrain.kMaxSpeed
-        rot = -1.0 * self.controller.getRightX() * drivetrain.kMaxAngularSpeed
+    def teleop_periodic(self) -> None:
+        xSpeed = -1.0 * self.controller.get_left_y() * drivetrain.kMaxSpeed
+        ySpeed = -1.0 * self.controller.get_left_x() * drivetrain.kMaxSpeed
+        rot = -1.0 * self.controller.get_right_x() * drivetrain.kMaxAngularSpeed
 
-        self.swerve.drive(xSpeed, ySpeed, rot, True, self.getPeriod())
+        self.swerve.drive(xSpeed, ySpeed, rot, True, self.get_period())
 
-    def _simulationPeriodic(self) -> None:
+    def simulation_periodic(self) -> None:
         self.swerve.simulationPeriodic()
-        return super()._simulationPeriodic()
+        return super().simulation_periodic()

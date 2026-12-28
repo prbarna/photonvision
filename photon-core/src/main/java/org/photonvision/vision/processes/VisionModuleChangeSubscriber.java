@@ -17,8 +17,7 @@
 
 package org.photonvision.vision.processes;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import edu.wpi.first.math.Pair;
+import io.avaje.jsonb.Jsonb;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,7 +30,6 @@ import org.photonvision.common.dataflow.events.DataChangeEvent;
 import org.photonvision.common.dataflow.events.IncomingWebSocketEvent;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.Logger;
-import org.photonvision.common.util.file.JacksonUtils;
 import org.photonvision.common.util.numbers.DoubleCouple;
 import org.photonvision.common.util.numbers.IntegerCouple;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
@@ -39,6 +37,7 @@ import org.photonvision.vision.pipeline.AdvancedPipelineSettings;
 import org.photonvision.vision.pipeline.PipelineType;
 import org.photonvision.vision.pipeline.UICalibrationData;
 import org.photonvision.vision.target.RobotOffsetPointOperation;
+import org.wpilib.util.Pair;
 
 @SuppressWarnings("unchecked")
 public class VisionModuleChangeSubscriber extends DataChangeSubscriber {
@@ -57,10 +56,10 @@ public class VisionModuleChangeSubscriber extends DataChangeSubscriber {
     }
 
     @Override
-    public void onDataChangeEvent(DataChangeEvent<?> event) {
+    public <T> void onDataChangeEvent(DataChangeEvent<T> event) {
         // Camera index -1 means a "multicast event" (i.e. the event is received by all
         // cameras)
-        if (event instanceof IncomingWebSocketEvent wsEvent
+        if (event instanceof IncomingWebSocketEvent<T> wsEvent
                 && wsEvent.cameraUniqueName != null
                 && wsEvent.cameraUniqueName.equals(parentModule.uniqueName())) {
             logger.trace("Got PSC event - propName: " + wsEvent.propertyName);
@@ -68,10 +67,13 @@ public class VisionModuleChangeSubscriber extends DataChangeSubscriber {
             try {
                 getSettingChanges()
                         .add(
-                                new VisionModuleChange(
+                                new VisionModuleChange<T>(
                                         wsEvent.propertyName,
                                         wsEvent.data,
-                                        parentModule.pipelineManager.getCurrentPipeline().getSettings(),
+                                        parentModule
+                                                .pipelineManager
+                                                .getCurrentPipeline()
+                                                .getSettings(),
                                         wsEvent.originContext));
             } finally {
                 changeListLock.unlock();
@@ -92,9 +94,14 @@ public class VisionModuleChangeSubscriber extends DataChangeSubscriber {
                 var newPropValue = change.getNewPropValue();
                 var currentSettings = change.getCurrentSettings();
                 var originContext = change.getOriginContext();
+                if (newPropValue instanceof Long) {
+                    newPropValue = ((Long) newPropValue).intValue();
+                }
+
                 switch (propName) {
                     case "pipelineName" -> newPipelineNickname((String) newPropValue);
-                    case "newPipelineInfo" -> newPipelineInfo((Pair<String, PipelineType>) newPropValue);
+                    case "newPipelineInfo" ->
+                            newPipelineInfo((Pair<String, PipelineType>) newPropValue);
                     case "deleteCurrPipeline" -> deleteCurrPipeline();
                     case "changePipeline" -> changePipeline((Integer) newPropValue);
                     case "startCalibration" -> startCalibration((Map<String, Object>) newPropValue);
@@ -123,13 +130,23 @@ public class VisionModuleChangeSubscriber extends DataChangeSubscriber {
                         // special case for camera settables
                         if (propName.startsWith("camera")) {
                             var propMethodName = "set" + propName.replace("camera", "");
-                            var methods = parentModule.visionSource.getSettables().getClass().getMethods();
+                            var methods =
+                                    parentModule
+                                            .visionSource
+                                            .getSettables()
+                                            .getClass()
+                                            .getMethods();
                             for (var method : methods) {
                                 if (method.getName().equalsIgnoreCase(propMethodName)) {
                                     try {
-                                        method.invoke(parentModule.visionSource.getSettables(), newPropValue);
+                                        method.invoke(
+                                                parentModule.visionSource.getSettables(),
+                                                newPropValue);
                                     } catch (Exception e) {
-                                        logger.error("Failed to invoke camera settable method: " + method.getName(), e);
+                                        logger.error(
+                                                "Failed to invoke camera settable method: "
+                                                        + method.getName(),
+                                                e);
                                     }
                                 }
                             }
@@ -153,7 +170,8 @@ public class VisionModuleChangeSubscriber extends DataChangeSubscriber {
                             logger.error("Unknown exception when setting PSC prop!", e);
                         }
 
-                        parentModule.saveAndBroadcastSelective(originContext, propName, newPropValue);
+                        parentModule.saveAndBroadcastSelective(
+                                originContext, propName, newPropValue);
                     }
                 }
             }
@@ -199,7 +217,7 @@ public class VisionModuleChangeSubscriber extends DataChangeSubscriber {
 
     public void startCalibration(Map<String, Object> data) {
         try {
-            var deserialized = JacksonUtils.deserialize(data, UICalibrationData.class);
+            var deserialized = Jsonb.instance().type(UICalibrationData.class).fromObject(data);
             parentModule.startCalibration(deserialized);
             parentModule.saveAndBroadcastAll();
         } catch (Exception e) {
@@ -214,7 +232,8 @@ public class VisionModuleChangeSubscriber extends DataChangeSubscriber {
     }
 
     public void robotOffsetPoint(AdvancedPipelineSettings curAdvSettings, int offsetIndex) {
-        RobotOffsetPointOperation offsetOperation = RobotOffsetPointOperation.fromIndex(offsetIndex);
+        RobotOffsetPointOperation offsetOperation =
+                RobotOffsetPointOperation.fromIndex(offsetIndex);
 
         var latestTarget = parentModule.lastPipelineResultBestTarget;
         if (latestTarget == null) {
@@ -252,7 +271,8 @@ public class VisionModuleChangeSubscriber extends DataChangeSubscriber {
                     case TAKE_SINGLE -> logger.warn("Single point operation in dual point mode");
                 }
             }
-            case None -> logger.warn("Robot offset point operation requested, but no offset mode set");
+            case None ->
+                    logger.warn("Robot offset point operation requested, but no offset mode set");
         }
     }
 
@@ -295,8 +315,8 @@ public class VisionModuleChangeSubscriber extends DataChangeSubscriber {
             }
         } else if (propField.getType() == ModelProperties.class
                 && newPropValue instanceof LinkedHashMap) {
-            ObjectMapper mapper = new ObjectMapper();
-            ModelProperties modelProps = mapper.convertValue(newPropValue, ModelProperties.class);
+            ModelProperties modelProps =
+                    Jsonb.instance().type(ModelProperties.class).fromObject(newPropValue);
             propField.set(currentSettings, modelProps);
         } else {
             propField.set(currentSettings, newPropValue);

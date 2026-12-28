@@ -11,7 +11,7 @@
 
 package org.photonvision.jni;
 
-import edu.wpi.first.apriltag.AprilTagDetection;
+import org.wpilib.vision.apriltag.AprilTagDetection;
 
 public class GpuDetectorJNI {
     static boolean libraryLoaded = false;

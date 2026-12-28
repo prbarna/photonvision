@@ -17,7 +17,6 @@
 
 package org.photonvision.vision.pipeline;
 
-import com.fasterxml.jackson.annotation.JsonAnySetter;
 import java.util.Objects;
 import org.opencv.core.Point;
 import org.photonvision.common.util.numbers.DoubleCouple;
@@ -59,8 +58,7 @@ public class AdvancedPipelineSettings extends CVPipelineSettings {
     // orientation of the target in terms of aspect ratio
     public TargetOrientation contourTargetOrientation = TargetOrientation.Landscape;
 
-    // the mode in which to offset target center point based on the camera being offset on the
-    // robot
+    // the mode in which to offset target center point based on the camera being offset on the robot
     // (None, Single Point, Dual Point)
     public RobotOffsetPointMode offsetRobotOffsetMode = RobotOffsetPointMode.None;
 
@@ -91,22 +89,6 @@ public class AdvancedPipelineSettings extends CVPipelineSettings {
     public int cornerDetectionSideCount = 4;
     public double cornerDetectionAccuracyPercentage = 10;
 
-    /**
-     * Handles backward compatibility for the deprecated outputShowMultipleTargets property. When
-     * outputShowMultipleTargets is encountered during deserialization, it sets outputMaximumTargets
-     * appropriately. If outputShowMultipleTargets is false, outputMaximumTargets is set to 1.
-     */
-    @JsonAnySetter
-    public void handleUnknownProperty(String name, Object value) {
-        // Handle the old showMultipleTargets property for backward compatibility
-        if ("outputShowMultipleTargets".equals(name) && value instanceof Boolean showMultipleTargets) {
-            if (!showMultipleTargets) {
-                // If showMultipleTargets is false, limit to 1 target
-                outputMaximumTargets = 1;
-            }
-        }
-    }
-
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
@@ -122,7 +104,9 @@ public class AdvancedPipelineSettings extends CVPipelineSettings {
                 && cornerDetectionUseConvexHulls == that.cornerDetectionUseConvexHulls
                 && cornerDetectionExactSideCount == that.cornerDetectionExactSideCount
                 && cornerDetectionSideCount == that.cornerDetectionSideCount
-                && Double.compare(that.cornerDetectionAccuracyPercentage, cornerDetectionAccuracyPercentage)
+                && Double.compare(
+                                that.cornerDetectionAccuracyPercentage,
+                                cornerDetectionAccuracyPercentage)
                         == 0
                 && Objects.equals(hsvHue, that.hsvHue)
                 && Objects.equals(hsvSaturation, that.hsvSaturation)

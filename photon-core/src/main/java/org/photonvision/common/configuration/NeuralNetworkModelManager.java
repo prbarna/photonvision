@@ -38,9 +38,10 @@ import org.photonvision.common.configuration.NeuralNetworkModelsSettings.ModelPr
 import org.photonvision.common.hardware.Platform;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.Logger;
+import org.photonvision.tflite.TFLiteJNI.TFLiteSource;
 import org.photonvision.vision.objects.Model;
 import org.photonvision.vision.objects.RknnModel;
-import org.photonvision.vision.objects.RubikModel;
+import org.photonvision.vision.objects.TFLiteModel;
 
 /**
  * Manages the loading of neural network models.
@@ -212,8 +213,8 @@ public class NeuralNetworkModelManager {
     }
 
     /**
-     * Returns the singleton instance of the NeuralNetworkModelManager. Call getInstance() to use the
-     * default (no reset), or getInstance(true) to reset.
+     * Returns the singleton instance of the NeuralNetworkModelManager. Call getInstance() to use
+     * the default (no reset), or getInstance(true) to reset.
      *
      * @return The singleton instance
      */
@@ -235,7 +236,8 @@ public class NeuralNetworkModelManager {
     }
 
     /** Logger for the NeuralNetworkModelManager */
-    private static final Logger logger = new Logger(NeuralNetworkModelManager.class, LogGroup.Config);
+    private static final Logger logger =
+            new Logger(NeuralNetworkModelManager.class, LogGroup.Config);
 
     public enum Family {
         RKNN(".rknn"),
@@ -280,10 +282,10 @@ public class NeuralNetworkModelManager {
      *
      * <p>If this method returns `Optional.of(..)` then the model should be safe to load.
      *
-     * @param modelUID the unique identifier of the model to retrieve
+     * @param modelPath the unique identifier of the model to retrieve
      * @return an Optional containing the model if found, or an empty Optional if not found
      */
-    public Optional<Model> getModel(String modelUID) {
+    public Optional<Model> getModel(Path modelPath) {
         if (models == null) {
             return Optional.empty();
         }
@@ -292,7 +294,9 @@ public class NeuralNetworkModelManager {
         for (Family backend : supportedBackends) {
             if (models.containsKey(backend)) {
                 Optional<Model> model =
-                        models.get(backend).stream().filter(m -> m.getUID().equals(modelUID)).findFirst();
+                        models.get(backend).stream()
+                                .filter(m -> m.getPath().equals(modelPath))
+                                .findFirst();
                 if (model.isPresent()) {
                     return model;
                 }
@@ -318,7 +322,10 @@ public class NeuralNetworkModelManager {
         }
 
         ModelProperties properties =
-                ConfigManager.getInstance().getConfig().neuralNetworkPropertyManager().getModel(path);
+                ConfigProvider.getInstance()
+                        .getConfig()
+                        .getNeuralNetworkProperties()
+                        .getModel(path);
 
         if (properties == null) {
             logger.warn(
@@ -328,11 +335,11 @@ public class NeuralNetworkModelManager {
             try {
                 properties = ModelProperties.createFromFilename(path.getFileName().toString());
 
-                // At this point this property is not serialized or known to our configuration. add to
-                // NeuralNetworkModelsSettings
-                ConfigManager.getInstance()
+                // At this point this property is not serialized or known to our configuration. add
+                // to NeuralNetworkModelsSettings
+                ConfigProvider.getInstance()
                         .getConfig()
-                        .neuralNetworkPropertyManager()
+                        .getNeuralNetworkProperties()
                         .addModelProperties(properties);
             } catch (IllegalArgumentException | IOException e) {
                 logger.error("Failed to translate legacy model filename to properties: " + path, e);
@@ -360,7 +367,8 @@ public class NeuralNetworkModelManager {
                     models.get(properties.family()).add(new RknnModel(properties));
                 }
                 case RUBIK -> {
-                    models.get(properties.family()).add(new RubikModel(properties));
+                    models.get(properties.family())
+                            .add(new TFLiteModel(properties, TFLiteSource.RUBIK));
                 }
             }
             logger.info(
@@ -382,7 +390,7 @@ public class NeuralNetworkModelManager {
     public void discoverModels() {
         logger.info("Supported backends: " + supportedBackends);
 
-        File modelsDirectory = ConfigManager.getInstance().getModelsDirectory();
+        File modelsDirectory = ConfigProvider.getInstance().getModelsDirectory();
 
         if (!modelsDirectory.exists()) {
             logger.error("Models folder " + modelsDirectory.getAbsolutePath() + " does not exist.");
@@ -392,21 +400,23 @@ public class NeuralNetworkModelManager {
         models = new HashMap<>();
 
         try (Stream<Path> files = Files.walk(modelsDirectory.toPath())) {
-            files
-                    .filter(Files::isRegularFile)
+            files.filter(Files::isRegularFile)
                     .filter(
                             path ->
                                     supportedBackends.stream()
-                                            .anyMatch(family -> path.toString().endsWith(family.extension())))
+                                            .anyMatch(
+                                                    family ->
+                                                            path.toString()
+                                                                    .endsWith(family.extension())))
                     .forEach(this::loadModel);
         } catch (IOException e) {
             logger.error("Failed to discover models at " + modelsDirectory.getAbsolutePath(), e);
         }
 
-        // After loading all of the models, sort them by name to ensure a consistent
-        // ordering
+        // After loading all of the models, sort them by name to ensure a consistent ordering
         models.forEach(
-                (backend, backendModels) -> backendModels.sort((a, b) -> a.getUID().compareTo(b.getUID())));
+                (backend, backendModels) ->
+                        backendModels.sort((a, b) -> a.getPath().compareTo(b.getPath())));
 
         // Log
         StringBuilder sb = new StringBuilder();
@@ -414,16 +424,17 @@ public class NeuralNetworkModelManager {
         models.forEach(
                 (backend, backendModels) -> {
                     sb.append(backend).append(" [");
-                    backendModels.forEach(model -> sb.append(model.getUID()).append(", "));
+                    backendModels.forEach(model -> sb.append(model.getPath()).append(", "));
                     sb.append("] ");
                 });
     }
 
     /**
-     * Extracts models from the JAR and copies them to disk. Also copies properties into the database.
+     * Extracts models from the JAR and copies them to disk. Also copies properties into the
+     * database.
      */
     public void extractModels() {
-        File modelsDirectory = ConfigManager.getInstance().getModelsDirectory();
+        File modelsDirectory = ConfigProvider.getInstance().getModelsDirectory();
 
         // Filter shippedProprties by supportedBackends
         NeuralNetworkModelsSettings supportedProperties = new NeuralNetworkModelsSettings();
@@ -448,7 +459,12 @@ public class NeuralNetworkModelManager {
 
         try {
             String jarPath =
-                    getClass().getProtectionDomain().getCodeSource().getLocation().toURI().getPath();
+                    getClass()
+                            .getProtectionDomain()
+                            .getCodeSource()
+                            .getLocation()
+                            .toURI()
+                            .getPath();
             try (JarFile jarFile = new JarFile(jarPath)) {
                 Enumeration<JarEntry> entries = jarFile.entries();
                 while (entries.hasMoreElements()) {
@@ -457,13 +473,18 @@ public class NeuralNetworkModelManager {
                         continue;
                     }
                     Path outputPath =
-                            modelsDirectory.toPath().resolve(entry.getName().substring(resource.length() + 1));
+                            modelsDirectory
+                                    .toPath()
+                                    .resolve(entry.getName().substring(resource.length() + 1));
 
                     // Check if the file already exists or if it is a supported model file
                     if ((Files.exists(outputPath))
                             || !(entry.getName().endsWith("txt")
                                     || supportedModelFileNames.contains(
-                                            entry.getName().substring(entry.getName().lastIndexOf('/') + 1)))) {
+                                            entry.getName()
+                                                    .substring(
+                                                            entry.getName().lastIndexOf('/')
+                                                                    + 1)))) {
                         logger.info("Skipping extraction of DNN resource: " + entry.getName());
                         continue;
                     }
@@ -482,20 +503,21 @@ public class NeuralNetworkModelManager {
         }
 
         // Combine with existing properties
-        ConfigManager.getInstance()
+        ConfigProvider.getInstance()
                 .getConfig()
                 .setNeuralNetworkProperties(
                         supportedProperties.sum(
-                                ConfigManager.getInstance().getConfig().neuralNetworkPropertyManager()));
+                                ConfigProvider.getInstance()
+                                        .getConfig()
+                                        .getNeuralNetworkProperties()));
     }
 
     public boolean clearModels() {
-        File modelsDirectory = ConfigManager.getInstance().getModelsDirectory();
+        File modelsDirectory = ConfigProvider.getInstance().getModelsDirectory();
 
         if (modelsDirectory.exists()) {
             try (Stream<Path> files = Files.walk(modelsDirectory.toPath())) {
-                files
-                        .sorted((a, b) -> b.compareTo(a))
+                files.sorted((a, b) -> b.compareTo(a))
                         .forEach(
                                 path -> {
                                     try {
@@ -511,7 +533,7 @@ public class NeuralNetworkModelManager {
         }
 
         // Delete model info
-        return ConfigManager.getInstance().getConfig().neuralNetworkPropertyManager().clear();
+        return ConfigProvider.getInstance().getConfig().getNeuralNetworkProperties().clear();
     }
 
     public File exportSingleModel(String modelPath) {
@@ -523,9 +545,9 @@ public class NeuralNetworkModelManager {
             }
 
             ModelProperties properties =
-                    ConfigManager.getInstance()
+                    ConfigProvider.getInstance()
                             .getConfig()
-                            .neuralNetworkPropertyManager()
+                            .getNeuralNetworkProperties()
                             .getModel(Path.of(modelPath));
 
             String fileName = "";

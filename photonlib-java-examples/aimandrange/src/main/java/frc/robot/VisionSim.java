@@ -26,13 +26,13 @@ package frc.robot;
 
 import static frc.robot.Constants.Vision.*;
 
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.wpilibj.smartdashboard.Field2d;
 import org.photonvision.PhotonCamera;
 import org.photonvision.simulation.PhotonCameraSim;
 import org.photonvision.simulation.SimCameraProperties;
 import org.photonvision.simulation.VisionSystemSim;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.smartdashboard.Field2d;
 
 public class VisionSim {
     // Simulation
@@ -44,7 +44,8 @@ public class VisionSim {
         if (Robot.isSimulation()) {
             // Create the vision system simulation which handles cameras and targets on the field.
             visionSim = new VisionSystemSim("main");
-            // Add all the AprilTags inside the tag layout as visible targets to this simulated field.
+            // Add all the AprilTags inside the tag layout as visible targets to this simulated
+            // field.
             visionSim.addAprilTags(kTagLayout);
             // Create simulated camera properties. These can be set to mimic your actual camera.
             var cameraProp = new SimCameraProperties();
@@ -53,8 +54,8 @@ public class VisionSim {
             cameraProp.setFPS(70);
             cameraProp.setAvgLatencyMs(30);
             cameraProp.setLatencyStdDevMs(10);
-            // Create a PhotonCameraSim which will update the linked PhotonCamera's values with visible
-            // targets.
+            // Create a PhotonCameraSim which will update the linked PhotonCamera's values with
+            // visible targets.
             cameraSim = new PhotonCameraSim(cam_in, cameraProp);
             // Add the simulated camera to view the targets on this simulated field.
             visionSim.addCamera(cameraSim, kRobotToCam);

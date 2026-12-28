@@ -18,11 +18,13 @@
 package org.photonvision.hardware;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.diozero.internal.provider.builtin.DefaultDeviceFactory;
 import com.diozero.internal.spi.NativeDeviceFactoryInterface;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.avaje.jsonb.Jsonb;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
@@ -33,6 +35,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.photonvision.common.LoadJNI;
 import org.photonvision.common.configuration.HardwareConfig;
+import org.photonvision.common.configuration.HardwareSettings;
 import org.photonvision.common.hardware.HardwareManager;
 import org.photonvision.common.hardware.VisionLED;
 import org.photonvision.common.util.TestUtils;
@@ -48,7 +51,8 @@ public class HardwareTest {
         try (NativeDeviceFactoryInterface deviceFactory = new DefaultDeviceFactory()) {
             Assumptions.assumeTrue(deviceFactory.getBoardInfo().isRecognised());
 
-            try (VisionLED led = new VisionLED(deviceFactory, List.of(2, 13), false, 0, 100, 0, null)) {
+            try (VisionLED led =
+                    new VisionLED(deviceFactory, List.of(2, 13), false, 0, 100, 0, null)) {
                 // Verify states can be set
                 led.setState(true);
                 assertEquals(1, deviceFactory.getGpioValue(2));
@@ -68,14 +72,16 @@ public class HardwareTest {
         @BeforeEach
         void setup() throws IOException {
             System.out.println("Loading Hardware configs...");
-            hardwareConfig =
-                    new ObjectMapper().readValue(TestUtils.getHardwareConfigJson(), HardwareConfig.class);
+            try (var stream = new FileInputStream(TestUtils.getHardwareConfigJson())) {
+                hardwareConfig = Jsonb.instance().type(HardwareConfig.class).fromJson(stream);
+            }
             deviceFactory = HardwareManager.configureCustomGPIO(hardwareConfig);
         }
 
         @Test
         public void testCustomGPIO() throws IOException {
-            try (VisionLED led = new VisionLED(deviceFactory, List.of(2, 13), false, 0, 100, 0, null)) {
+            try (VisionLED led =
+                    new VisionLED(deviceFactory, List.of(2, 13), false, 0, 100, 0, null)) {
                 // Verify states can be set
                 led.setState(true);
                 assertEquals(1, deviceFactory.getGpioValue(2));
@@ -88,7 +94,8 @@ public class HardwareTest {
 
         @Test
         public void testBlink() throws InterruptedException, IOException {
-            try (VisionLED led = new VisionLED(deviceFactory, List.of(2, 13), false, 0, 100, 0, null)) {
+            try (VisionLED led =
+                    new VisionLED(deviceFactory, List.of(2, 13), false, 0, 100, 0, null)) {
                 // Verify blinking toggles between states
                 HashSet<Integer> seenValues = new HashSet<>();
                 led.blink(125, 3);
@@ -109,6 +116,14 @@ public class HardwareTest {
                 }
                 assertEquals(1, seenValues.size());
             }
+        }
+
+        @Test
+        public void testInvalidConfigInit() {
+            HardwareManager.initialize(hardwareConfig, new HardwareSettings());
+
+            // The status led config is invalid, so it should have been skipped
+            assertFalse(HardwareManager.getInstance().hasStatusLed());
         }
     }
 }

@@ -17,20 +17,21 @@
 
 package org.photonvision.vision.pipeline;
 
-import edu.wpi.first.math.Pair;
 import java.util.List;
 import org.photonvision.vision.frame.Frame;
 import org.photonvision.vision.frame.FrameStaticProperties;
 import org.photonvision.vision.opencv.DualOffsetValues;
+import org.photonvision.vision.opencv.Releasable;
 import org.photonvision.vision.pipe.impl.*;
 import org.photonvision.vision.pipeline.result.CVPipelineResult;
 import org.photonvision.vision.target.TrackedTarget;
+import org.wpilib.util.Pair;
 
 /**
  * This is a "fake" pipeline that is just used to move identical pipe sets out of real pipelines. It
  * shall not get its settings saved, nor shall it be managed by PipelineManager
  */
-public class OutputStreamPipeline {
+public class OutputStreamPipeline implements Releasable {
     private final OutputMatPipe outputMatPipe = new OutputMatPipe();
     private final Draw2dCrosshairPipe draw2dCrosshairPipe = new Draw2dCrosshairPipe();
     private final Draw2dTargetsPipe draw2dTargetsPipe = new Draw2dTargetsPipe();
@@ -39,8 +40,6 @@ public class OutputStreamPipeline {
     private final Draw3dAprilTagsPipe draw3dAprilTagsPipe = new Draw3dAprilTagsPipe();
     private final DrawCalibrationPipe drawCalibrationPipe = new DrawCalibrationPipe();
 
-    private final Draw2dArucoPipe draw2dArucoPipe = new Draw2dArucoPipe();
-    private final Draw3dArucoPipe draw3dArucoPipe = new Draw3dArucoPipe();
     private final CalculateFPSPipe calculateFPSPipe = new CalculateFPSPipe();
     private final ResizeImagePipe resizeImagePipe = new ResizeImagePipe();
 
@@ -63,12 +62,6 @@ public class OutputStreamPipeline {
 
         draw2dAprilTagsPipe.setParams(
                 new Draw2dAprilTagsPipe.Draw2dAprilTagsParams(
-                        settings.outputShouldDraw,
-                        settings.outputMaximumTargets,
-                        settings.streamingFrameDivisor));
-
-        draw2dArucoPipe.setParams(
-                new Draw2dArucoPipe.Draw2dArucoParams(
                         settings.outputShouldDraw,
                         settings.outputMaximumTargets,
                         settings.streamingFrameDivisor));
@@ -97,20 +90,14 @@ public class OutputStreamPipeline {
                         settings.targetModel,
                         settings.streamingFrameDivisor));
 
-        draw3dArucoPipe.setParams(
-                new Draw3dArucoPipe.Draw3dArucoParams(
-                        settings.outputShouldDraw,
-                        frameStaticProperties.cameraCalibration,
-                        settings.targetModel,
-                        settings.streamingFrameDivisor));
-
         resizeImagePipe.setParams(
                 new ResizeImagePipe.ResizeImageParams(settings.streamingFrameDivisor));
 
         if (settings instanceof Calibration3dPipelineSettings pipelineSettings) {
             drawCalibrationPipe.setParams(
                     new DrawCalibrationPipe.DrawCalibrationPipeParams(
-                            pipelineSettings.streamingFrameDivisor, pipelineSettings.drawAllSnapshots));
+                            pipelineSettings.streamingFrameDivisor,
+                            pipelineSettings.drawAllSnapshots));
         }
     }
 
@@ -144,15 +131,17 @@ public class OutputStreamPipeline {
             }
 
             // Draw 2D Crosshair on output
-            var draw2dCrosshairResultOnInput = draw2dCrosshairPipe.run(Pair.of(inMat, targetsToDraw));
+            var draw2dCrosshairResultOnInput =
+                    draw2dCrosshairPipe.run(Pair.of(inMat, targetsToDraw));
             sumPipeNanosElapsed += pipeProfileNanos[3] = draw2dCrosshairResultOnInput.nanosElapsed;
 
             if (!(settings instanceof AprilTagPipelineSettings)
-                    && !(settings instanceof ArucoPipelineSettings)
                     && !(settings instanceof Calibration3dPipelineSettings)) {
-                // If we're processing anything other than Apriltags..
-                var draw2dCrosshairResultOnOutput = draw2dCrosshairPipe.run(Pair.of(outMat, targetsToDraw));
-                sumPipeNanosElapsed += pipeProfileNanos[4] = draw2dCrosshairResultOnOutput.nanosElapsed;
+                // If we're processing anything other than AprilTags or Aruco targets
+                var draw2dCrosshairResultOnOutput =
+                        draw2dCrosshairPipe.run(Pair.of(outMat, targetsToDraw));
+                sumPipeNanosElapsed +=
+                        pipeProfileNanos[4] = draw2dCrosshairResultOnOutput.nanosElapsed;
 
                 if (settings.solvePNPEnabled) {
                     // Draw 3D Targets on input and output if possible
@@ -166,7 +155,8 @@ public class OutputStreamPipeline {
                     // Only draw 2d targets
                     pipeProfileNanos[5] = 0;
 
-                    var draw2dTargetsOnOutput = draw2dTargetsPipe.run(Pair.of(outMat, targetsToDraw));
+                    var draw2dTargetsOnOutput =
+                            draw2dTargetsPipe.run(Pair.of(outMat, targetsToDraw));
                     sumPipeNanosElapsed += pipeProfileNanos[6] = draw2dTargetsOnOutput.nanosElapsed;
 
                     pipeProfileNanos[7] = 0;
@@ -180,10 +170,10 @@ public class OutputStreamPipeline {
                 sumPipeNanosElapsed += pipeProfileNanos[7] = drawOnInputResult.nanosElapsed;
 
                 pipeProfileNanos[8] = 0;
-            } else if ((settings instanceof AprilTagPipelineSettings)) {
-                // If we are doing apriltags...
+            } else if (settings instanceof AprilTagPipelineSettings) {
+                // If we are doing fiducials (AprilTag or ArUco)...
                 if (settings.solvePNPEnabled) {
-                    // Draw 3d Apriltag markers (camera is calibrated and running in 3d mode)
+                    // Draw 3d fiducial markers (camera is calibrated and running in 3d mode)
                     pipeProfileNanos[5] = 0;
                     pipeProfileNanos[6] = 0;
 
@@ -193,28 +183,9 @@ public class OutputStreamPipeline {
                     pipeProfileNanos[8] = 0;
 
                 } else {
-                    // Draw 2d apriltag markers
-                    var draw2dTargetsOnInput = draw2dAprilTagsPipe.run(Pair.of(outMat, targetsToDraw));
-                    sumPipeNanosElapsed += pipeProfileNanos[5] = draw2dTargetsOnInput.nanosElapsed;
-
-                    pipeProfileNanos[6] = 0;
-                    pipeProfileNanos[7] = 0;
-                    pipeProfileNanos[8] = 0;
-                }
-            } else if (settings instanceof ArucoPipelineSettings) {
-                if (settings.solvePNPEnabled) {
-                    // Draw 3d Apriltag markers (camera is calibrated and running in 3d mode)
-                    pipeProfileNanos[5] = 0;
-                    pipeProfileNanos[6] = 0;
-
-                    var drawOnInputResult = draw3dArucoPipe.run(Pair.of(outMat, targetsToDraw));
-                    sumPipeNanosElapsed += pipeProfileNanos[7] = drawOnInputResult.nanosElapsed;
-
-                    pipeProfileNanos[8] = 0;
-
-                } else {
-                    // Draw 2d apriltag markers
-                    var draw2dTargetsOnInput = draw2dArucoPipe.run(Pair.of(outMat, targetsToDraw));
+                    // Draw 2d fiducial markers
+                    var draw2dTargetsOnInput =
+                            draw2dAprilTagsPipe.run(Pair.of(outMat, targetsToDraw));
                     sumPipeNanosElapsed += pipeProfileNanos[5] = draw2dTargetsOnInput.nanosElapsed;
 
                     pipeProfileNanos[6] = 0;
@@ -233,5 +204,19 @@ public class OutputStreamPipeline {
                 fps, // Unused but here just in case
                 targetsToDraw,
                 inputAndOutputFrame);
+    }
+
+    @Override
+    public void release() {
+        outputMatPipe.release();
+        draw2dCrosshairPipe.release();
+        draw2dTargetsPipe.release();
+        draw3dTargetsPipe.release();
+        draw2dAprilTagsPipe.release();
+        draw3dAprilTagsPipe.release();
+        drawCalibrationPipe.release();
+
+        calculateFPSPipe.release();
+        resizeImagePipe.release();
     }
 }

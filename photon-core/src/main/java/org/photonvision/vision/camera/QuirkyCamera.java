@@ -17,23 +17,27 @@
 
 package org.photonvision.vision.camera;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonProperty;
+import io.avaje.jsonb.Json;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+@Json
 public class QuirkyCamera {
     private static final List<QuirkyCamera> quirkyCameras =
             List.of(
                     // SeeCam, which has an odd exposure range
                     new QuirkyCamera(
-                            0x2560, 0xc128, "See3Cam_24CUG", CameraQuirk.Gain, CameraQuirk.See3Cam_24CUG),
+                            0x2560,
+                            0xc128,
+                            "See3Cam_24CUG",
+                            CameraQuirk.Gain,
+                            CameraQuirk.See3Cam_24CUG),
                     // Chris's older generic "Logitech HD Webcam"
-                    new QuirkyCamera(0x9331, 0x5A3, CameraQuirk.CompletelyBroken),
+                    new QuirkyCamera(0x5A3, 0x9331, CameraQuirk.CompletelyBroken),
                     // Logitech C270
-                    new QuirkyCamera(0x825, 0x46D, CameraQuirk.CompletelyBroken),
+                    new QuirkyCamera(0x46D, 0x825, CameraQuirk.CompletelyBroken),
                     // A laptop internal camera someone found broken
                     new QuirkyCamera(0x0bda, 0x5510, CameraQuirk.CompletelyBroken),
                     // SnapCamera on Windows
@@ -46,9 +50,13 @@ public class QuirkyCamera {
                     new QuirkyCamera(-1, -1, "LifeCam Cinema (TM)", CameraQuirk.LifeCamControls),
                     // PS3Eye
                     new QuirkyCamera(
-                            0x1415, 0x2000, CameraQuirk.Gain, CameraQuirk.FPSCap100, CameraQuirk.PsEyeControls),
+                            0x1415,
+                            0x2000,
+                            CameraQuirk.Gain,
+                            CameraQuirk.FPSCap100,
+                            CameraQuirk.PsEyeControls),
                     // Logitech C925-e
-                    new QuirkyCamera(0x85B, 0x46D, CameraQuirk.AdjustableFocus),
+                    new QuirkyCamera(0x46D, 0x85B, CameraQuirk.AdjustableFocus),
                     // Generic arducam. Since OV2311 can't be differentiated
                     // at first boot, apply stickyFPS to the generic case, too
                     new QuirkyCamera(
@@ -87,12 +95,31 @@ public class QuirkyCamera {
                             CameraQuirk.ArduOV9782Controls),
                     // Innomaker OV9281 Jetson Orin MIPI
                     new QuirkyCamera(
-                            -1, -1, "vi-output, ov9281 10-0060", "vi-output,_ov9821_10-0060", CameraQuirk.Gain),
+                            -1,
+                            -1,
+                            "vi-output, ov9281 10-0060",
+                            "vi-output,_ov9821_10-0060",
+                            CameraQuirk.Gain),
                     new QuirkyCamera(
-                            -1, -1, "vi-output, ov9281 9-0060", "vi-output,_ov9821_9-0060", CameraQuirk.Gain),
+                            -1,
+                            -1,
+                            "vi-output, ov9281 9-0060",
+                            "vi-output,_ov9821_9-0060",
+                            CameraQuirk.Gain),
                     // Innomaker OV9281
                     new QuirkyCamera(
-                            0x0c45, 0x636d, "USB Camera", "Innomaker OV9281", CameraQuirk.InnoOV9281Controls),
+                            0x0c45,
+                            0x636d,
+                            "USB Camera",
+                            "Innomaker OV9281",
+                            CameraQuirk.InnoOV9281Controls),
+                    // Thrifty OV9281
+                    new QuirkyCamera(
+                            0x1BCF,
+                            0x28C5,
+                            CameraQuirk.ThriftyOV9281Controls,
+                            CameraQuirk.Gain,
+                            CameraQuirk.MJPEGOnly),
                     new QuirkyCamera(
                             -1,
                             -1,
@@ -113,21 +140,17 @@ public class QuirkyCamera {
                     -1,
                     "unicam",
                     CameraQuirk.Gain,
-                    CameraQuirk.AwbRedBlueGain); // PiCam (using libcamera GPU Driver on raspberry pi)
+                    CameraQuirk
+                            .AwbRedBlueGain); // PiCam (using libcamera GPU Driver on raspberry pi)
 
-    @JsonProperty("baseName")
     public final String baseName;
 
-    @JsonProperty("usbVid")
     public final int usbVid;
 
-    @JsonProperty("usbPid")
     public final int usbPid;
 
-    @JsonProperty("displayName")
     public final String displayName;
 
-    @JsonProperty("quirks")
     public final Map<CameraQuirk, Boolean> quirks;
 
     /**
@@ -182,13 +205,12 @@ public class QuirkyCamera {
         }
     }
 
-    @JsonCreator
     public QuirkyCamera(
-            @JsonProperty("baseName") String baseName,
-            @JsonProperty("usbVid") int usbVid,
-            @JsonProperty("usbPid") int usbPid,
-            @JsonProperty("displayName") String displayName,
-            @JsonProperty("quirks") Map<CameraQuirk, Boolean> quirks) {
+            String baseName,
+            int usbVid,
+            int usbPid,
+            String displayName,
+            Map<CameraQuirk, Boolean> quirks) {
         this.baseName = baseName;
         this.usbPid = usbPid;
         this.usbVid = usbVid;

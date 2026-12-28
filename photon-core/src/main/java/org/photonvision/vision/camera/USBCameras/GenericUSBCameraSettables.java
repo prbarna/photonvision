@@ -17,30 +17,27 @@
 
 package org.photonvision.vision.camera.USBCameras;
 
-import edu.wpi.first.cscore.UsbCamera;
-import edu.wpi.first.cscore.VideoException;
-import edu.wpi.first.cscore.VideoMode;
-import edu.wpi.first.cscore.VideoProperty;
-import edu.wpi.first.math.MathUtil;
-import edu.wpi.first.util.PixelFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import org.photonvision.common.configuration.CameraConfiguration;
 import org.photonvision.vision.camera.CameraQuirk;
 import org.photonvision.vision.processes.VisionSourceSettables;
+import org.wpilib.util.PixelFormat;
+import org.wpilib.vision.camera.UsbCamera;
+import org.wpilib.vision.camera.VideoException;
+import org.wpilib.vision.camera.VideoMode;
+import org.wpilib.vision.camera.VideoProperty;
 
 public class GenericUSBCameraSettables extends VisionSourceSettables {
     // We need to remember the last exposure set when exiting
     // auto exposure mode so we can restore it
     protected double lastExposureRaw = -1;
 
-    // Some cameras need logic where we re-apply brightness after
-    // changing exposure
+    // Some cameras need logic where we re-apply brightness after changing exposure
     protected int lastBrightness = -1;
 
     protected VideoProperty exposureAbsProp = null;
@@ -88,7 +85,10 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
         // first.
         var expProp =
                 findProperty(
-                        "raw_exposure_absolute", "raw_exposure_time_absolute", "exposure", "raw_Exposure");
+                        "raw_exposure_absolute",
+                        "raw_exposure_time_absolute",
+                        "exposure",
+                        "raw_Exposure");
 
         if (expProp.isEmpty()) {
             logger.warn("Could not find exposure property");
@@ -111,7 +111,9 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
     public void setAllCamDefaults() {
         // Common settings for all cameras to attempt to get their image
         // as close as possible to what we want for image processing
-        softSet("image_stabilization", 0); // No image stabilization, as this will throw off odometry
+        softSet(
+                "image_stabilization",
+                0); // No image stabilization, as this will throw off odometry
         softSet("power_line_frequency", 2); // Assume 60Hz USA
         softSet("scene_mode", 0); // no presets
         softSet("exposure_metering_mode", 0);
@@ -132,7 +134,7 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
 
             softSet("white_balance_automatic", 0);
 
-            int propVal = (int) MathUtil.clamp(temp, minWhiteBalanceTemp, maxWhiteBalanceTemp);
+            int propVal = (int) Math.clamp(temp, minWhiteBalanceTemp, maxWhiteBalanceTemp);
 
             logger.debug(
                     "Setting property "
@@ -171,10 +173,12 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
     @Override
     public void setAutoExposure(boolean cameraAutoExposure) {
         if ((configuration.cameraQuirks.hasQuirk(CameraQuirk.ArduOV9281Controls)
-                        || configuration.cameraQuirks.hasQuirk(CameraQuirk.ArduOV9782Controls))
+                        || configuration.cameraQuirks.hasQuirk(CameraQuirk.ArduOV9782Controls)
+                        || configuration.cameraQuirks.hasQuirk(CameraQuirk.ArduOV2311Controls))
                 && !cameraAutoExposure) {
-            // OV9281 and OV9782 on Linux seems to sometimes ignore our exposure requests on first boot if
-            // we're in manual mode. Poking the camera into and out of auto exposure seems to fix it.
+            // OV9281, OV9782, and OV2311 on Linux seems to sometimes ignore our exposure requests
+            // on first boot if we're in manual mode. Poking the camera into and out of auto
+            // exposure seems to fix it.
             try {
                 setAutoExposureImpl(false);
                 Thread.sleep(2000);
@@ -229,7 +233,7 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
             try {
                 if (autoExposureProp != null) autoExposureProp.set(PROP_AUTO_EXPOSURE_DISABLED);
 
-                int propVal = (int) MathUtil.clamp(exposureRaw, minExposure, maxExposure);
+                int propVal = (int) Math.clamp(exposureRaw, minExposure, maxExposure);
 
                 logger.debug(
                         "Setting property "
@@ -268,8 +272,8 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
 
     @Override
     public VideoMode getCurrentVideoMode() {
-        return camera
-                .getVideoMode(); // This returns the current video mode even if the camera is disconnected
+        // This returns the current video mode even if the camera is disconnected
+        return camera.getVideoMode();
     }
 
     @Override
@@ -286,17 +290,22 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
     }
 
     private void cacheVideoModes() {
-        videoModes = new HashMap<>();
         List<VideoMode> videoModesList = new ArrayList<>();
         try {
             for (VideoMode videoMode : camera.enumerateVideoModes()) {
                 // Filter grey modes
-                if (videoMode.pixelFormat == PixelFormat.kGray
-                        || videoMode.pixelFormat == PixelFormat.kUnknown) {
+                if (videoMode.pixelFormat == PixelFormat.GRAY
+                        || videoMode.pixelFormat == PixelFormat.UNKNOWN) {
                     continue;
                 }
 
-                if (configuration.cameraQuirks.hasQuirk(CameraQuirk.FPSCap100) && videoMode.fps > 100) {
+                if (configuration.cameraQuirks.hasQuirk(CameraQuirk.FPSCap100)
+                        && videoMode.fps > 100) {
+                    continue;
+                }
+
+                if (configuration.cameraQuirks.hasQuirk(CameraQuirk.MJPEGOnly)
+                        && videoMode.pixelFormat != PixelFormat.MJPEG) {
                     continue;
                 }
 
@@ -316,24 +325,22 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
         // The ordering is usually more logical when done like this. It typically puts higher FPSes
         // closer to the bottom.
         Collections.reverse(sortedList);
-
-        for (int i = 0; i < sortedList.size(); i++) {
-            videoModes.put(i, sortedList.get(i));
-        }
+        videoModes = sortedList;
 
         // If after all that we still have no video modes, not much we can do besides
         // throw up our hands
         if (videoModes.isEmpty()) {
-            logger.info("Camera " + camera.getPath() + " has no video modes supported by PhotonVision");
+            logger.info(
+                    "Camera " + camera.getPath() + " has no video modes supported by PhotonVision");
         }
     }
 
     @Override
-    public HashMap<Integer, VideoMode> getAllVideoModes() {
+    public List<VideoMode> getAllVideoModes() {
         if (!cameraPropertiesCached) {
             // Device hasn't connected at least once, best I can do is given up
             logger.warn("Device hasn't connected, cannot enumerate video modes");
-            return new HashMap<>();
+            return new ArrayList<>();
         }
 
         return videoModes;
@@ -348,7 +355,7 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
      */
     protected void softSet(String property, int value) {
         VideoProperty prop = camera.getProperty(property);
-        if (prop.getKind() == VideoProperty.Kind.kNone) {
+        if (prop.getKind() == VideoProperty.Kind.NONE) {
             logger.debug("No property " + property + " for " + camera.getName() + " , skipping.");
         } else {
             try {
@@ -371,7 +378,7 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
         boolean found = false;
         for (var option : options) {
             retProp = camera.getProperty(option);
-            if (retProp.getKind() != VideoProperty.Kind.kNone) {
+            if (retProp.getKind() != VideoProperty.Kind.NONE) {
                 // got em
                 found = true;
                 break;
@@ -404,8 +411,7 @@ public class GenericUSBCameraSettables extends VisionSourceSettables {
 
         logger.info("Caching cscore properties");
 
-        // Now that our device is actually connected, we can enumerate properties/video
-        // modes
+        // Now that our device is actually connected, we can enumerate properties/video modes
         setUpExposureProperties();
         setUpWhiteBalanceProperties();
         cacheVideoModes();

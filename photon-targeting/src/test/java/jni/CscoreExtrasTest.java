@@ -20,21 +20,21 @@ package jni;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import edu.wpi.first.cameraserver.CameraServer;
-import edu.wpi.first.cscore.CameraServerJNI;
-import edu.wpi.first.cscore.CvSink;
-import edu.wpi.first.cscore.CvSource;
-import edu.wpi.first.cscore.UsbCamera;
-import edu.wpi.first.hal.HAL;
-import edu.wpi.first.util.PixelFormat;
-import edu.wpi.first.util.RawFrame;
-import edu.wpi.first.util.RuntimeLoader;
 import java.io.IOException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.opencv.core.Mat;
 import org.photonvision.jni.CscoreExtras;
 import org.photonvision.jni.LibraryLoader;
+import org.wpilib.hardware.hal.HAL;
+import org.wpilib.util.PixelFormat;
+import org.wpilib.util.RawFrame;
+import org.wpilib.util.runtime.RuntimeLoader;
+import org.wpilib.vision.camera.CameraServerJNI;
+import org.wpilib.vision.camera.CvSink;
+import org.wpilib.vision.camera.CvSource;
+import org.wpilib.vision.camera.UsbCamera;
+import org.wpilib.vision.stream.CameraServer;
 
 public class CscoreExtrasTest {
     @BeforeAll
@@ -44,7 +44,7 @@ public class CscoreExtrasTest {
         }
         RuntimeLoader.loadLibrary("photontargetingJNI");
 
-        HAL.initialize(1000, 0);
+        HAL.initialize();
     }
 
     @AfterAll
@@ -59,7 +59,7 @@ public class CscoreExtrasTest {
 
         UsbCamera camera = CameraServer.startAutomaticCapture(2);
 
-        camera.setVideoMode(PixelFormat.kMJPEG, 1280, 720, 30);
+        camera.setVideoMode(PixelFormat.MJPEG, 1280, 720, 30);
         var cameraMode = camera.getVideoMode();
 
         CvSink cvSink = CameraServer.getVideo(camera);
@@ -74,18 +74,26 @@ public class CscoreExtrasTest {
                     cameraMode.height,
                     // hard-coded 3 channel
                     cameraMode.width * 3,
-                    PixelFormat.kBGR);
+                    PixelFormat.BGR);
             final double CSCORE_DEFAULT_FRAME_TIMEOUT = 1.0 / 4.0;
             long time =
                     CscoreExtras.grabRawSinkFrameTimeoutLastTime(
-                            cvSink.getHandle(), frame.getNativeObj(), CSCORE_DEFAULT_FRAME_TIMEOUT, lastTime);
+                            cvSink.getHandle(),
+                            frame.getNativeObj(),
+                            CSCORE_DEFAULT_FRAME_TIMEOUT,
+                            lastTime);
 
             if (time != 0) {
                 var mat = new Mat(CscoreExtras.wrapRawFrame(frame.getNativeObj()));
 
                 System.out.println(mat);
                 System.out.println(
-                        "Mat is " + mat.cols() + " x " + mat.rows() + " (cols x rows) with type " + mat.type());
+                        "Mat is "
+                                + mat.cols()
+                                + " x "
+                                + mat.rows()
+                                + " (cols x rows) with type "
+                                + mat.type());
 
                 outputStream.putFrame(mat);
 

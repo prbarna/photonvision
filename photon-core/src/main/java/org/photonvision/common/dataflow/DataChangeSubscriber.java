@@ -42,11 +42,12 @@ public abstract class DataChangeSubscriber {
         this(wantedSources, DataChangeDestination.AllDestinations);
     }
 
-    public DataChangeSubscriber(DataChangeDestination.DataChangeDestinationList wantedDestinations) {
+    public DataChangeSubscriber(
+            DataChangeDestination.DataChangeDestinationList wantedDestinations) {
         this(DataChangeSource.AllSources, wantedDestinations);
     }
 
-    public abstract void onDataChangeEvent(DataChangeEvent<?> event);
+    public abstract <T> void onDataChangeEvent(DataChangeEvent<T> event);
 
     @Override
     public int hashCode() {

@@ -24,13 +24,11 @@
 
 import math
 
+import telemetry
 import wpilib
 import wpilib.simulation
-import wpimath.controller
-import wpimath.filter
-import wpimath.geometry
-import wpimath.kinematics
-import wpimath.trajectory
+import wpilib_drivers
+import wpimath
 import wpimath.units
 
 kWheelRadius = 0.0508
@@ -60,158 +58,157 @@ class SwerveModule:
         :param turningEncoderChannelB: DIO input for the turning encoder channel B
         """
         self.moduleNumber = moduleNumber
-        self.desiredState = wpimath.kinematics.SwerveModuleState()
+        self.desiredVelocity = wpimath.SwerveModuleVelocity()
 
-        self.driveMotor = wpilib.PWMSparkMax(driveMotorChannel)
-        self.turningMotor = wpilib.PWMSparkMax(turningMotorChannel)
+        self.driveMotor = wpilib_drivers.PWMSparkMax(driveMotorChannel)
+        self.turningMotor = wpilib_drivers.PWMSparkMax(turningMotorChannel)
 
-        self.driveEncoder = wpilib.Encoder(driveEncoderChannelA, driveEncoderChannelB)
-        self.turningEncoder = wpilib.Encoder(
+        self.driveEncoder = wpilib.QuadratureEncoder(
+            driveEncoderChannelA, driveEncoderChannelB
+        )
+        self.turningEncoder = wpilib.QuadratureEncoder(
             turningEncoderChannelA, turningEncoderChannelB
         )
 
         # Gains are for example purposes only - must be determined for your own robot!
-        self.drivePIDController = wpimath.controller.PIDController(10, 0, 0)
+        self.drivePIDController = wpimath.PIDController(10, 0, 0)
 
         # Gains are for example purposes only - must be determined for your own robot!
-        self.turningPIDController = wpimath.controller.PIDController(30, 0, 0)
+        self.turningPIDController = wpimath.PIDController(30, 0, 0)
 
         # Gains are for example purposes only - must be determined for your own robot!
-        self.driveFeedforward = wpimath.controller.SimpleMotorFeedforwardMeters(1, 3)
-        self.turnFeedforward = wpimath.controller.SimpleMotorFeedforwardMeters(1, 0.7)
+        self.driveFeedforward = wpimath.SimpleMotorFeedforwardMeters(1, 3)
+        self.turnFeedforward = wpimath.SimpleMotorFeedforwardMeters(1, 0.7)
 
         # Set the distance per pulse for the drive encoder. We can simply use the
         # distance traveled for one rotation of the wheel divided by the encoder
         # resolution.
-        self.driveEncoder.setDistancePerPulse(
+        self.driveEncoder.set_distance_per_pulse(
             math.tau * kWheelRadius / kEncoderResolution
         )
 
         # Set the distance (in this case, angle) in radians per pulse for the turning encoder.
         # This is the the angle through an entire rotation (2 * pi) divided by the
         # encoder resolution.
-        self.turningEncoder.setDistancePerPulse(math.tau / kEncoderResolution)
+        self.turningEncoder.set_distance_per_pulse(math.tau / kEncoderResolution)
 
         # Limit the PID Controller's input range between -pi and pi and set the input
         # to be continuous.
-        self.turningPIDController.enableContinuousInput(-math.pi, math.pi)
+        self.turningPIDController.enable_continuous_input(-math.pi, math.pi)
 
         # Simulation Support
-        self.simDriveEncoder = wpilib.simulation.EncoderSim(self.driveEncoder)
-        self.simTurningEncoder = wpilib.simulation.EncoderSim(self.turningEncoder)
-        self.simDrivingMotor = wpilib.simulation.PWMSim(self.driveMotor)
-        self.simTurningMotor = wpilib.simulation.PWMSim(self.turningMotor)
-        self.simDrivingMotorFilter = wpimath.filter.LinearFilter.singlePoleIIR(
-            0.1, 0.02
+        self.simDriveEncoder = wpilib.simulation.QuadratureEncoderSim(self.driveEncoder)
+        self.simTurningEncoder = wpilib.simulation.QuadratureEncoderSim(
+            self.turningEncoder
         )
-        self.simTurningMotorFilter = wpimath.filter.LinearFilter.singlePoleIIR(
-            0.0001, 0.02
+        self.simDrivingMotor = wpilib.simulation.PWMMotorControllerSim(
+            driveMotorChannel
         )
-        self.simTurningEncoderPos = 0
-        self.simDrivingEncoderPos = 0
+        self.simTurningMotor = wpilib.simulation.PWMMotorControllerSim(
+            turningMotorChannel
+        )
+        self.simDrivingMotorFilter = wpimath.LinearFilter.single_pole_iir(0.1, 0.02)
+        self.simTurningMotorFilter = wpimath.LinearFilter.single_pole_iir(0.0001, 0.02)
+        self.simTurningEncoderPos = 0.0
+        self.simDrivingEncoderPos = 0.0
 
-    def getState(self) -> wpimath.kinematics.SwerveModuleState:
+    def getVelocity(self) -> wpimath.SwerveModuleVelocity:
         """Returns the current state of the module.
 
         :returns: The current state of the module.
         """
-        return wpimath.kinematics.SwerveModuleState(
-            self.driveEncoder.getRate(),
-            wpimath.geometry.Rotation2d(self.turningEncoder.getDistance()),
+        return wpimath.SwerveModuleVelocity(
+            self.driveEncoder.get_rate(),
+            wpimath.Rotation2d(self.turningEncoder.get_distance()),
         )
 
-    def getPosition(self) -> wpimath.kinematics.SwerveModulePosition:
+    def getPosition(self) -> wpimath.SwerveModulePosition:
         """Returns the current position of the module.
 
         :returns: The current position of the module.
         """
-        return wpimath.kinematics.SwerveModulePosition(
-            self.driveEncoder.getDistance(),
-            wpimath.geometry.Rotation2d(self.turningEncoder.getDistance()),
+        return wpimath.SwerveModulePosition(
+            self.driveEncoder.get_distance(),
+            wpimath.Rotation2d(self.turningEncoder.get_distance()),
         )
 
-    def setDesiredState(
-        self, desiredState: wpimath.kinematics.SwerveModuleState
-    ) -> None:
+    def setDesiredVelocity(self, desiredVelocity: wpimath.SwerveModuleVelocity) -> None:
         """Sets the desired state for the module.
 
-        :param desiredState: Desired state with speed and angle.
+        :param desiredVelocity: Desired state with speed and angle.
         """
-        self.desiredState = desiredState
-
-        encoderRotation = wpimath.geometry.Rotation2d(self.turningEncoder.getDistance())
+        encoderRotation = wpimath.Rotation2d(self.turningEncoder.get_distance())
 
         # Optimize the reference state to avoid spinning further than 90 degrees
-        desiredState.optimize(encoderRotation)
+        desiredVelocity = desiredVelocity.optimize(encoderRotation)
 
         # Scale speed by cosine of angle error. This scales down movement perpendicular to the desired
         # direction of travel that can occur when modules change directions. This results in smoother
         # driving.
-        desiredState.speed *= (desiredState.angle - encoderRotation).cos()
+        desiredVelocity.velocity *= (desiredVelocity.angle - encoderRotation).cos()
+        self.desiredVelocity = desiredVelocity
 
         # Calculate the drive output from the drive PID controller.
         driveOutput = self.drivePIDController.calculate(
-            self.driveEncoder.getRate(), desiredState.speed
+            self.driveEncoder.get_rate(), desiredVelocity.velocity
         )
 
-        driveFeedforward = self.driveFeedforward.calculate(desiredState.speed)
+        driveFeedforward = self.driveFeedforward.calculate(desiredVelocity.velocity)
 
         # Calculate the turning motor output from the turning PID controller.
         turnOutput = self.turningPIDController.calculate(
-            self.turningEncoder.getDistance(), desiredState.angle.radians()
+            self.turningEncoder.get_distance(), desiredVelocity.angle.radians()
         )
 
         turnFeedforward = self.turnFeedforward.calculate(
-            self.turningPIDController.getSetpoint()
+            self.turningPIDController.get_setpoint()
         )
 
-        self.driveMotor.setVoltage(driveOutput + driveFeedforward)
-        self.turningMotor.setVoltage(turnOutput + turnFeedforward)
+        self.driveMotor.set_voltage(driveOutput + driveFeedforward)
+        self.turningMotor.set_voltage(turnOutput + turnFeedforward)
 
-    def getAbsoluteHeading(self) -> wpimath.geometry.Rotation2d:
-        return wpimath.geometry.Rotation2d(self.turningEncoder.getDistance())
+    def getAbsoluteHeading(self) -> wpimath.Rotation2d:
+        return wpimath.Rotation2d(self.turningEncoder.get_distance())
 
     def log(self) -> None:
-        state = self.getState()
+        state = self.getVelocity()
 
         table = "Module " + str(self.moduleNumber) + "/"
-        wpilib.SmartDashboard.putNumber(
+        telemetry.log(
             table + "Steer Degrees",
-            math.degrees(wpimath.angleModulus(state.angle.radians())),
+            math.degrees(wpimath.angle_modulus(state.angle.radians())),
         )
-        wpilib.SmartDashboard.putNumber(
+        telemetry.log(
             table + "Steer Target Degrees",
-            math.degrees(self.turningPIDController.getSetpoint()),
+            math.degrees(self.turningPIDController.get_setpoint()),
         )
-        wpilib.SmartDashboard.putNumber(table + "Drive Velocity Feet", state.speed_fps)
-        wpilib.SmartDashboard.putNumber(
-            table + "Drive Velocity Target Feet", self.desiredState.speed_fps
+        telemetry.log(table + "Drive Velocity Feet", state.velocity_fps)
+        telemetry.log(
+            table + "Drive Velocity Target Feet", self.desiredVelocity.velocity_fps
         )
-        wpilib.SmartDashboard.putNumber(
-            table + "Drive Voltage", self.driveMotor.get() * 12.0
-        )
-        wpilib.SmartDashboard.putNumber(
-            table + "Steer Voltage", self.turningMotor.get() * 12.0
-        )
+        telemetry.log(table + "Drive Throttle", self.driveMotor.get_throttle() * 12.0)
+        telemetry.log(table + "Steer Throttle", self.turningMotor.get_throttle() * 12.0)
 
     def simulationPeriodic(self) -> None:
         driveVoltage = (
-            self.simDrivingMotor.getSpeed() * wpilib.RobotController.getBatteryVoltage()
+            self.simDrivingMotor.get_throttle()
+            * wpilib.RobotController.get_battery_voltage()
         )
         turnVoltage = (
-            self.simTurningMotor.getSpeed() * wpilib.RobotController.getBatteryVoltage()
+            self.simTurningMotor.get_throttle()
+            * wpilib.RobotController.get_battery_voltage()
         )
         driveSpdRaw = (
-            driveVoltage / 12.0 * self.driveFeedforward.maxAchievableVelocity(12.0, 0)
+            driveVoltage / 12.0 * self.driveFeedforward.max_achievable_velocity(12.0, 0)
         )
         turnSpdRaw = (
-            turnVoltage / 12.0 * self.turnFeedforward.maxAchievableVelocity(12.0, 0)
+            turnVoltage / 12.0 * self.turnFeedforward.max_achievable_velocity(12.0, 0)
         )
         driveSpd = self.simDrivingMotorFilter.calculate(driveSpdRaw)
         turnSpd = self.simTurningMotorFilter.calculate(turnSpdRaw)
         self.simDrivingEncoderPos += 0.02 * driveSpd
         self.simTurningEncoderPos += 0.02 * turnSpd
-        self.simDriveEncoder.setDistance(self.simDrivingEncoderPos)
-        self.simDriveEncoder.setRate(driveSpd)
-        self.simTurningEncoder.setDistance(self.simTurningEncoderPos)
-        self.simTurningEncoder.setRate(turnSpd)
+        self.simDriveEncoder.set_distance(self.simDrivingEncoderPos)
+        self.simDriveEncoder.set_rate(driveSpd)
+        self.simTurningEncoder.set_distance(self.simTurningEncoderPos)
+        self.simTurningEncoder.set_rate(turnSpd)

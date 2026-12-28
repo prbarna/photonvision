@@ -23,37 +23,19 @@ import java.util.Comparator;
 import org.opencv.core.Mat;
 import org.opencv.objdetect.ArucoDetector;
 import org.opencv.objdetect.DetectorParameters;
-import org.opencv.objdetect.Dictionary;
 import org.opencv.objdetect.Objdetect;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.Logger;
 import org.photonvision.vision.opencv.Releasable;
+import org.wpilib.vision.apriltag.AprilTagDetection;
 
 /** This class wraps an {@link ArucoDetector} for convenience. */
 public class PhotonArucoDetector implements Releasable {
-    private static final Logger logger = new Logger(PhotonArucoDetector.class, LogGroup.VisionModule);
+    private static final Logger logger =
+            new Logger(PhotonArucoDetector.class, LogGroup.VisionModule);
 
-    private static class ArucoDetectorHack extends ArucoDetector {
-        public ArucoDetectorHack(Dictionary predefinedDictionary) {
-            super(predefinedDictionary);
-        }
-
-        // avoid double-free by keeping track of this ourselves (ew)
-        private boolean freed = false;
-
-        @Override
-        public void finalize() throws Throwable {
-            if (freed) {
-                return;
-            }
-
-            super.finalize();
-            freed = true;
-        }
-    }
-
-    private final ArucoDetectorHack detector =
-            new ArucoDetectorHack(Objdetect.getPredefinedDictionary(Objdetect.DICT_APRILTAG_16h5));
+    private final ArucoDetector detector =
+            new ArucoDetector(Objdetect.getPredefinedDictionary(Objdetect.DICT_APRILTAG_16h5));
 
     private final Mat ids = new Mat();
     private final ArrayList<Mat> cornerMats = new ArrayList<>();
@@ -79,19 +61,20 @@ public class PhotonArucoDetector implements Releasable {
      * Parameters for detection can be modified with {@link #setParams(DetectorParameters)}.
      *
      * @param grayscaleImg A grayscaled image
-     * @return An array of ArucoDetectionResult, which contain tag corners and id.
+     * @return An array of AprilTagDetection, which contain tag corners and id.
      */
-    public ArucoDetectionResult[] detect(Mat grayscaleImg) {
+    public AprilTagDetection[] detect(Mat grayscaleImg) {
         // detect tags
         detector.detectMarkers(grayscaleImg, cornerMats, ids);
 
-        ArucoDetectionResult[] results = new ArucoDetectionResult[cornerMats.size()];
+        AprilTagDetection[] results = new AprilTagDetection[cornerMats.size()];
         for (int i = 0; i < cornerMats.size(); i++) {
             // each detection has a Mat of corners
             Mat cornerMat = cornerMats.get(i);
 
-            // ArUco detection returns corners (BR, BL, TL, TR).
-            // For parity with AprilTags and photonlib, we want (BL, BR, TR, TL).
+            // OpenCV starts at its dictionary's top-left corner. The OpenCV AprilTag dictionaries
+            // are rotated 180 degrees from native AprilTags, so this is (BR, BL, TL, TR) in the
+            // physical AprilTag's frame. Reorder to (BL, BR, TR, TL) for photonlib.
             double[] xCorners = {
                 cornerMat.get(0, 1)[0],
                 cornerMat.get(0, 0)[0],
@@ -106,24 +89,33 @@ public class PhotonArucoDetector implements Releasable {
             };
             cornerMat.release();
 
-            results[i] = new ArucoDetectionResult(xCorners, yCorners, (int) ids.get(i, 0)[0]);
+            // AprilTagDetection corners: [x0,y0,x1,y1,x2,y2,x3,y3] in order BL,BR,TR,TL
+            double[] corners = {
+                xCorners[0], yCorners[0],
+                xCorners[1], yCorners[1],
+                xCorners[2], yCorners[2],
+                xCorners[3], yCorners[3]
+            };
+            double centerX = (xCorners[0] + xCorners[1] + xCorners[2] + xCorners[3]) / 4.0;
+            double centerY = (yCorners[0] + yCorners[1] + yCorners[2] + yCorners[3]) / 4.0;
+            int id = (int) ids.get(i, 0)[0];
+
+            // OpenCV's ArucoDetector does not provide hamming, decision margin, or homography.
+            results[i] = new AprilTagDetection("", id, 0, 0f, null, centerX, centerY, corners);
         }
 
         ids.release();
+        for (var m : cornerMats) m.release();
+        cornerMats.clear();
 
         // sort tags by ID
-        Arrays.sort(results, Comparator.comparingInt(ArucoDetectionResult::getId));
+        Arrays.sort(results, Comparator.comparingInt(AprilTagDetection::getId));
 
         return results;
     }
 
     @Override
     public void release() {
-        try {
-            detector.finalize();
-        } catch (Throwable e) {
-            logger.error("Exception destroying PhotonArucoDetector", e);
-        }
         ids.release();
         for (var m : cornerMats) m.release();
         cornerMats.clear();

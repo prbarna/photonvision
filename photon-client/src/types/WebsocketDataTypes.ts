@@ -10,7 +10,7 @@ import type {
   VsmState
 } from "@/types/SettingTypes";
 import type { ActivePipelineSettings } from "@/types/PipelineTypes";
-import type { AprilTagFieldLayout, PipelineResult } from "@/types/PhotonTrackingTypes";
+import type { Field, PipelineResult } from "@/types/PhotonTrackingTypes";
 
 export interface WebsocketLogMessage {
   logMessage: {
@@ -22,7 +22,7 @@ export interface WebsocketSettingsUpdate {
   general: Required<GeneralSettings>;
   lighting: Required<LightingSettings>;
   networkSettings: NetworkSettings;
-  atfl: AprilTagFieldLayout;
+  field: Field;
 }
 
 export interface WebsocketNumberPair {
@@ -30,21 +30,18 @@ export interface WebsocketNumberPair {
   second: number;
 }
 
-export type WebsocketVideoFormat = Record<
-  number,
-  {
-    fps: number;
-    height: number;
-    width: number;
-    pixelFormat: string;
-    index?: number;
-    diagonalFOV?: number;
-    horizontalFOV?: number;
-    verticalFOV?: number;
-    standardDeviation?: number;
-    mean?: number;
-  }
->;
+export type WebsocketVideoFormat = {
+  fps: number;
+  height: number;
+  width: number;
+  pixelFormat: string;
+  index?: number;
+  diagonalFOV?: number;
+  horizontalFOV?: number;
+  verticalFOV?: number;
+  standardDeviation?: number;
+  mean?: number;
+}[];
 
 // Companion to UICameraConfiguration in Java
 export interface WebsocketCameraSettingsUpdate {
@@ -68,14 +65,15 @@ export interface WebsocketCameraSettingsUpdate {
   maxWhiteBalanceTemp: number;
   matchedCameraInfo: PVCameraInfo;
   fpsLimit: number;
+  isEnabled: boolean;
   isConnected: boolean;
   hasConnected: boolean;
   mismatch: boolean;
 }
 export interface WebsocketNTUpdate {
   connected: boolean;
-  address?: string;
-  clients?: number;
+  address: string;
+  clients: number;
 }
 
 // key is the index of the camera, value is that camera's result
@@ -89,8 +87,10 @@ export interface WebsocketCalibrationData {
   minCount: number;
   videoModeIndex: number;
   patternHeight: number;
-  squareSizeIn: number;
-  markerSizeIn: number;
+  squareSizeMm: number;
+  markerSizeMm: number;
+  autoCalibrate?: boolean;
+  movedFarEnough?: boolean | null;
 }
 
 export interface IncomingWebsocketData {
@@ -117,6 +117,5 @@ export enum WebsocketPipelineType {
   Reflective = 0,
   ColoredShape = 1,
   AprilTag = 2,
-  Aruco = 3,
-  ObjectDetection = 4
+  ObjectDetection = 3
 }
