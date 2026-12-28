@@ -42,6 +42,7 @@ import org.photonvision.tflite.TFLiteJNI.TFLiteSource;
 import org.photonvision.vision.objects.Model;
 import org.photonvision.vision.objects.RknnModel;
 import org.photonvision.vision.objects.TFLiteModel;
+import org.photonvision.vision.objects.TensorRTModel;
 
 /**
  * Manages the loading of neural network models.
@@ -202,6 +203,7 @@ public class NeuralNetworkModelManager {
         switch (Platform.getCurrentPlatform()) {
             case LINUX_QCS6490 -> supportedBackends.add(Family.RUBIK);
             case LINUX_RK3588_64 -> supportedBackends.add(Family.RKNN);
+            case LINUX_JETSON -> supportedBackends.add(Family.TENSORRT);
             default -> {
                 logger.warn(
                         "No supported neural network backends found for this platform: "
@@ -241,7 +243,8 @@ public class NeuralNetworkModelManager {
 
     public enum Family {
         RKNN(".rknn"),
-        RUBIK(".tflite");
+        RUBIK(".tflite"),
+        TENSORRT(".onnx");
 
         private final String fileExtension;
 
@@ -312,7 +315,9 @@ public class NeuralNetworkModelManager {
             return Optional.empty();
         }
 
-        return models.get(supportedBackends.get(0)).stream().findFirst();
+        // No models ship for some backends, so there may not be any
+        return models.getOrDefault(supportedBackends.get(0), new ArrayList<>()).stream()
+                .findFirst();
     }
 
     // Do checking later on, when we create the model object
@@ -369,6 +374,9 @@ public class NeuralNetworkModelManager {
                 case RUBIK -> {
                     models.get(properties.family())
                             .add(new TFLiteModel(properties, TFLiteSource.RUBIK));
+                }
+                case TENSORRT -> {
+                    models.get(properties.family()).add(new TensorRTModel(properties));
                 }
             }
             logger.info(

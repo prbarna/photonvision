@@ -67,6 +67,7 @@ import org.photonvision.vision.camera.PVCameraInfo;
 import org.photonvision.vision.objects.ObjectDetector;
 import org.photonvision.vision.objects.RknnModel;
 import org.photonvision.vision.objects.TFLiteModel;
+import org.photonvision.vision.objects.TensorRTModel;
 import org.photonvision.vision.processes.VisionSourceManager;
 import org.zeroturnaround.zip.ZipUtil;
 
@@ -764,6 +765,9 @@ public class RequestHandler {
                 case LINUX_RK3588_64:
                     family = NeuralNetworkModelManager.Family.RKNN;
                     break;
+                case LINUX_JETSON:
+                    family = NeuralNetworkModelManager.Family.TENSORRT;
+                    break;
                 default:
                     ctx.status(400);
                     ctx.result("The current platform does not support object detection models");
@@ -823,6 +827,7 @@ public class RequestHandler {
                                 case RUBIK ->
                                         new TFLiteModel(modelProperties, TFLiteSource.RUBIK).load();
                                 case RKNN -> new RknnModel(modelProperties).load();
+                                case TENSORRT -> new TensorRTModel(modelProperties).load();
                             };
                 } catch (RuntimeException e) {
                     ctx.status(400);

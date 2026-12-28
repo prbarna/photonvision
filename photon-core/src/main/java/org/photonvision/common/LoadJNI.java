@@ -28,6 +28,8 @@ public class LoadJNI {
     public enum JNITypes {
         RUBIK_DETECTOR("tflite_jni"),
         RKNN_DETECTOR("rga", "rknnrt", "rknn_jni"),
+        /** Not in the JAR: installed on the Jetson, see <code>tensorrt-jni/</code>. */
+        TENSORRT_DETECTOR("photon_tensorrt_jni"),
         MRCAL("mrcal_jni"),
         LIBCAMERA("photonlibcamera");
 
@@ -45,7 +47,17 @@ public class LoadJNI {
             return;
         }
 
-        CombinedRuntimeLoader.loadLibraries(LoadJNI.class, type.libraries);
+        if (type == JNITypes.TENSORRT_DETECTOR) {
+            try {
+                for (String library : type.libraries) {
+                    System.loadLibrary(library);
+                }
+            } catch (UnsatisfiedLinkError e) {
+                throw new IOException(e);
+            }
+        } else {
+            CombinedRuntimeLoader.loadLibraries(LoadJNI.class, type.libraries);
+        }
         loadedMap.put(type, true);
     }
 

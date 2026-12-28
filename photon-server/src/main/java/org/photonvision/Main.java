@@ -279,6 +279,18 @@ public class Main implements Callable<Integer> {
             logger.warn("Platform does not support Rubik based machine learning!");
         }
 
+        if (Platform.isJetson()) {
+            // Built on the Jetson and optional, so a missing library must not fail the smoketest
+            try {
+                LoadJNI.forceLoad(JNITypes.TENSORRT_DETECTOR);
+                logger.info("Loaded TENSORRT_DETECTOR-JNI");
+            } catch (IOException e) {
+                logger.warn(
+                        "Object detection is unavailable until the library in tensorrt-jni is built and installed: "
+                                + e.getMessage());
+            }
+        }
+
         tryLoadJNI(JNITypes.MRCAL);
 
         CVMat.enablePrint(false);
