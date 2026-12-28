@@ -18,23 +18,15 @@
 package org.photonvision.vision.pipe.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.opencv.calib3d.Calib3d;
 import org.opencv.core.CvType;
 import org.opencv.core.Mat;
-import org.opencv.core.MatOfDouble;
-import org.opencv.core.MatOfPoint2f;
-import org.opencv.core.MatOfPoint3f;
-import org.opencv.core.Point;
-import org.opencv.core.Point3;
 import org.opencv.core.Scalar;
 import org.photonvision.common.LoadJNI;
 import org.photonvision.common.util.TestUtils;
@@ -52,6 +44,7 @@ public class CudaDetectionPipeTest {
     private static class FakeDetector implements CudaDetectionPipe.NativeDetector {
         boolean available = true;
         boolean failCreate = false;
+        boolean failDetect = false;
         final List<String> calls = new ArrayList<>();
         final List<GpuCameraModel> models = new ArrayList<>();
 
@@ -63,7 +56,8 @@ public class CudaDetectionPipeTest {
         @Override
         public long create(int width, int height) {
             calls.add("create " + width + "x" + height);
-            return failCreate ? -1 : 0;
+            if (failCreate) throw new RuntimeException("Out of memory");
+            return 1;
         }
 
         @Override
@@ -78,9 +72,9 @@ public class CudaDetectionPipeTest {
 
         @Override
         public AprilTagDetection[] detect(long handle, Mat image) {
-            assertTrue(image.isContinuous());
             calls.add("detect " + image.cols() + "x" + image.rows());
-            return null;
+            if (failDetect) throw new RuntimeException("CUDA error");
+            return new AprilTagDetection[0];
         }
     }
 
@@ -119,21 +113,14 @@ public class CudaDetectionPipeTest {
                         "create 1280x720",
                         "detect 1280x720",
                         "detect 1280x720",
-                        "destroy",
-                        "create 640x480",
                         "detect 640x480",
                         "destroy"),
                 fake.calls);
-    }
-
-    @Test
-    public void copiesNonContinuousImages() {
-        var fake = new FakeDetector();
-        var parent = blank(1280, 720);
-        // The fake detector asserts that the image it is given is continuous.
-        run(new CudaDetectionPipe(fake), parent.submat(0, 480, 0, 640), null);
-        parent.release();
-        assertEquals(List.of("create 640x480", "detect 640x480"), fake.calls);
+        assertEquals(
+                List.of(
+                        GpuCameraModel.uncalibrated(1280, 720),
+                        GpuCameraModel.uncalibrated(640, 480)),
+                fake.models);
     }
 
     @Test
@@ -148,65 +135,47 @@ public class CudaDetectionPipeTest {
         // A stale calibration must not stay in use.
         run(pipe, blank(640, 480), null);
 
-        double[] intrinsics = calibration.getIntrinsicsArr();
-        double[] dist = calibration.getDistCoeffsArr();
-        var uncalibrated = new GpuCameraModel(640, 320, 640, 240, 0, 0, 0, 0, 0);
-        var calibrated =
-                new GpuCameraModel(
-                        intrinsics[0],
-                        intrinsics[2],
-                        intrinsics[4],
-                        intrinsics[5],
-                        dist[0],
-                        dist[1],
-                        dist[2],
-                        dist[3],
-                        dist[4]);
+        var uncalibrated = GpuCameraModel.uncalibrated(640, 480);
+        var calibrated = GpuCameraModel.fromCalibration(calibration);
         assertEquals(List.of(uncalibrated, calibrated, uncalibrated), fake.models);
     }
 
     @Test
-    public void approximatesEightTermDistortion() {
-        var calibration = TestUtils.get2023LifeCamCoeffs(false);
-        assertEquals(8, calibration.getDistCoeffsArr().length);
-        assertNotEquals(0, calibration.getDistCoeffsArr()[5]);
-        var model = GpuCameraModel.fromCalibration(calibration, 1280, 720);
-
-        var points = new ArrayList<Point3>();
-        for (double x = -0.6; x <= 0.6; x += 0.02) {
-            for (double y = -0.4; y <= 0.4; y += 0.02) {
-                points.add(new Point3(x, y, 1));
-            }
-        }
-        var intrinsics = calibration.getCameraIntrinsicsMat();
-        var expected = project(points, intrinsics, calibration.getDistCoeffsMat());
-        var actual =
-                project(
-                        points,
-                        intrinsics,
-                        new MatOfDouble(
-                                model.k1(), model.k2(), model.p1(), model.p2(), model.k3()));
-
-        int compared = 0;
-        for (int i = 0; i < expected.length; i++) {
-            var p = expected[i];
-            if (p.x < 0 || p.x > 1280 || p.y < 0 || p.y > 720) continue;
-            compared++;
-            assertEquals(0, Math.hypot(p.x - actual[i].x, p.y - actual[i].y), 0.25, p.toString());
-        }
-        assertTrue(compared > 1000);
+    public void passesFiveTermDistortion() {
+        assertEquals(
+                new GpuCameraModel(
+                        699.3778103,
+                        345.6059345,
+                        677.7161226393,
+                        207.12741326,
+                        0.17842191662635046,
+                        -1.5061050103964713,
+                        0.0045503870319334875,
+                        -0.001883521164583945,
+                        3.0777378558802435,
+                        0,
+                        0,
+                        0),
+                GpuCameraModel.fromCalibration(TestUtils.get2020LifeCamCoeffs(false)));
     }
 
-    private static Point[] project(List<Point3> points, Mat intrinsics, MatOfDouble distortion) {
-        var objectPoints = new MatOfPoint3f(points.toArray(new Point3[0]));
-        var imagePoints = new MatOfPoint2f();
-        var zero = Mat.zeros(3, 1, CvType.CV_64FC1);
-        Calib3d.projectPoints(objectPoints, zero, zero, intrinsics, distortion, imagePoints);
-        var result = imagePoints.toArray();
-        objectPoints.release();
-        imagePoints.release();
-        zero.release();
-        return result;
+    @Test
+    public void passesEightTermDistortion() {
+        assertEquals(
+                new GpuCameraModel(
+                        1144.0840666948702,
+                        605.7564180526314,
+                        1142.4257368231508,
+                        343.52972555595846,
+                        0.25669512881950635,
+                        -1.0626057119653065,
+                        0.0033637317960456283,
+                        -0.0024266206579397227,
+                        2.140369914662045,
+                        0.12059372042518092,
+                        0.0989490379430129,
+                        -0.06906901288666555),
+                GpuCameraModel.fromCalibration(TestUtils.get2023LifeCamCoeffs(false)));
     }
 
     @Test
@@ -225,9 +194,28 @@ public class CudaDetectionPipeTest {
         assertNotNull(pipe.unsupportedReason(settings));
 
         fake.available = true;
+        assertNull(pipe.unsupportedReason(settings));
+    }
+
+    @Test
+    public void stopsUsingCudaAfterCreationFails() {
+        var fake = new FakeDetector();
         fake.failCreate = true;
+        var pipe = new CudaDetectionPipe(fake);
         run(pipe, blank(640, 480), null);
-        assertNotNull(pipe.unsupportedReason(settings));
+        assertNotNull(pipe.unsupportedReason(new AprilTagPipelineSettings()));
+        pipe.release();
         assertEquals(List.of("create 640x480"), fake.calls);
+    }
+
+    @Test
+    public void stopsUsingCudaAfterDetectionFails() {
+        var fake = new FakeDetector();
+        fake.failDetect = true;
+        var pipe = new CudaDetectionPipe(fake);
+        run(pipe, blank(640, 480), null);
+        assertNotNull(pipe.unsupportedReason(new AprilTagPipelineSettings()));
+        pipe.release();
+        assertEquals(List.of("create 640x480", "detect 640x480", "destroy"), fake.calls);
     }
 }

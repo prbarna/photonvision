@@ -33,9 +33,8 @@ Runs detection on an NVIDIA GPU, such as the one in a Jetson Orin Nano. It needs
 
 - Only the 36h11 family is supported. PhotonVision detects other families on the CPU.
 - Decimate, blur, threads and refine edges are fixed in the GPU detector, so those controls are disabled.
-- Lens distortion is approximated with five terms. PhotonVision logs a warning if a calibration can't be approximated to within one pixel.
 
-If the library isn't available, PhotonVision detects tags on the CPU and says so in the **AprilTag** tab.
+If the library isn't available, PhotonVision detects tags on the CPU and says so in the **AprilTag** tab. If the GPU detector fails while running, PhotonVision logs the error and uses the CPU until it is restarted.
 
 ### Decimate
 
