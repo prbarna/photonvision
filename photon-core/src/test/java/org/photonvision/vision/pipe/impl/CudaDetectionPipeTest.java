@@ -28,10 +28,13 @@ import org.junit.jupiter.api.Test;
 import org.opencv.core.CvType;
 import org.opencv.core.Mat;
 import org.opencv.core.Scalar;
+import org.opencv.core.Size;
 import org.photonvision.common.LoadJNI;
 import org.photonvision.common.util.TestUtils;
 import org.photonvision.vision.apriltag.AprilTagFamily;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
+import org.photonvision.vision.calibration.CameraLensModel;
+import org.photonvision.vision.calibration.JsonMatOfDouble;
 import org.photonvision.vision.frame.Frame;
 import org.photonvision.vision.frame.FrameStaticProperties;
 import org.photonvision.vision.frame.FrameThresholdType;
@@ -140,42 +143,32 @@ public class CudaDetectionPipeTest {
         assertEquals(List.of(uncalibrated, calibrated, uncalibrated), fake.models);
     }
 
+    private static CameraCalibrationCoefficients calibration(double... distortion) {
+        return new CameraCalibrationCoefficients(
+                new Size(640, 480),
+                new JsonMatOfDouble(3, 3, new double[] {700, 0, 320, 0, 710, 240, 0, 0, 1}),
+                new JsonMatOfDouble(1, distortion.length, distortion),
+                new double[0],
+                List.of(),
+                new Size(),
+                1,
+                CameraLensModel.LENSMODEL_OPENCV,
+                null);
+    }
+
     @Test
     public void passesFiveTermDistortion() {
+        // OpenCV's order is k1, k2, p1, p2, k3
         assertEquals(
-                new GpuCameraModel(
-                        699.3778103,
-                        345.6059345,
-                        677.7161226393,
-                        207.12741326,
-                        0.17842191662635046,
-                        -1.5061050103964713,
-                        0.0045503870319334875,
-                        -0.001883521164583945,
-                        3.0777378558802435,
-                        0,
-                        0,
-                        0),
-                GpuCameraModel.fromCalibration(TestUtils.get2020LifeCamCoeffs(false)));
+                new GpuCameraModel(700, 320, 710, 240, 1, 2, 0.1, 0.2, 3, 0, 0, 0),
+                GpuCameraModel.fromCalibration(calibration(1, 2, 0.1, 0.2, 3)));
     }
 
     @Test
     public void passesEightTermDistortion() {
         assertEquals(
-                new GpuCameraModel(
-                        1144.0840666948702,
-                        605.7564180526314,
-                        1142.4257368231508,
-                        343.52972555595846,
-                        0.25669512881950635,
-                        -1.0626057119653065,
-                        0.0033637317960456283,
-                        -0.0024266206579397227,
-                        2.140369914662045,
-                        0.12059372042518092,
-                        0.0989490379430129,
-                        -0.06906901288666555),
-                GpuCameraModel.fromCalibration(TestUtils.get2023LifeCamCoeffs(false)));
+                new GpuCameraModel(700, 320, 710, 240, 1, 2, 0.1, 0.2, 3, 4, 5, 6),
+                GpuCameraModel.fromCalibration(calibration(1, 2, 0.1, 0.2, 3, 4, 5, 6)));
     }
 
     @Test
