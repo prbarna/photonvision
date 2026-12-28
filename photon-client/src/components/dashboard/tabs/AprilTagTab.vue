@@ -4,6 +4,7 @@ import { type WebsocketNumberPair } from "@/types/WebsocketDataTypes";
 
 import { computed } from "vue";
 import { useStateStore } from "@/stores/StateStore";
+import { useSettingsStore } from "@/stores/settings/GeneralSettingsStore";
 import { useCameraSettingsStore } from "@/stores/settings/CameraSettingsStore";
 import { useCustomBreakpoints } from "@/lib/Breakpoints";
 import { normalizeNumberPair } from "@/lib/PhotonUtils";
@@ -12,6 +13,20 @@ const currentPipelineSettings = computed<AprilTagPipelineSettings>(
   () => useCameraSettingsStore().currentPipelineSettings as AprilTagPipelineSettings
 );
 const algorithm = computed<FiducialAlgorithm>(() => currentPipelineSettings.value.algorithm);
+const cudaSupportsFamily = computed(() => currentPipelineSettings.value.tagFamily === AprilTagFamily.Family36h11);
+const usingCuda = computed(
+  () =>
+    currentPipelineSettings.value.cudaAcceleration &&
+    cudaSupportsFamily.value &&
+    useSettingsStore().general.cudaAprilTagsAvailable
+);
+const cudaNotice = computed<string | undefined>(() => {
+  if (!currentPipelineSettings.value.cudaAcceleration) return undefined;
+  if (!useSettingsStore().general.cudaAprilTagsAvailable)
+    return "The CUDA AprilTag library isn't available on this device, so tags are detected on the CPU.";
+  if (!cudaSupportsFamily.value) return "CUDA only supports the 36h11 family, so these tags are detected on the CPU.";
+  return "Decimate, blur, threads and refine edges are fixed in the CUDA detector and can't be changed.";
+});
 const breakpoints = useCustomBreakpoints();
 const mdAndDown = breakpoints.smallerOrEqual("md");
 const interactiveCols = computed(() =>
@@ -47,9 +62,22 @@ const interactiveCols = computed(() =>
       "
     />
     <template v-if="algorithm === FiducialAlgorithm.Umich">
+      <pv-switch
+        v-model="currentPipelineSettings.cudaAcceleration"
+        :switch-cols="interactiveCols"
+        label="CUDA Acceleration"
+        tooltip="Detect AprilTags on an NVIDIA GPU. Only the 36h11 family is supported, and the decimate, blur, threads and refine edges settings are ignored."
+        @update:modelValue="
+          (value: boolean | undefined) =>
+            value !== undefined &&
+            useCameraSettingsStore().changeCurrentPipelineSetting({ cudaAcceleration: value }, false)
+        "
+      />
+      <pv-alert v-if="cudaNotice" class="my-2" :color="usingCuda ? 'info' : 'warning'" :text="cudaNotice" />
       <pv-slider
         v-model="currentPipelineSettings.decimate"
         :slider-cols="interactiveCols"
+        :disabled="usingCuda"
         label="Decimate"
         tooltip="Increases FPS at the expense of range by reducing image resolution initially"
         :min="1"
@@ -61,6 +89,7 @@ const interactiveCols = computed(() =>
       <pv-slider
         v-model="currentPipelineSettings.blur"
         :slider-cols="interactiveCols"
+        :disabled="usingCuda"
         label="Blur"
         tooltip="Gaussian blur added to the image, high FPS cost for slightly decreased noise"
         :min="0"
@@ -73,6 +102,7 @@ const interactiveCols = computed(() =>
       <pv-slider
         v-model="currentPipelineSettings.threads"
         :slider-cols="interactiveCols"
+        :disabled="usingCuda"
         label="Threads"
         tooltip="Number of threads spawned by the UMich detector"
         :min="1"
@@ -106,22 +136,12 @@ const interactiveCols = computed(() =>
       <pv-switch
         v-model="currentPipelineSettings.refineEdges"
         :switch-cols="interactiveCols"
+        :disabled="usingCuda"
         label="Refine Edges"
         tooltip="Further refines the AprilTag corner position initial estimate, suggested left on"
         @update:modelValue="
           (value: boolean | undefined) =>
             value !== undefined && useCameraSettingsStore().changeCurrentPipelineSetting({ refineEdges: value }, false)
-        "
-      />
-      <pv-switch
-        v-model="currentPipelineSettings.cudaAcceleration"
-        :switch-cols="interactiveCols"
-        label="CUDA Acceleration"
-        tooltip="Use CUDA acceleration for AprilTag detection, requires a compatible NVIDIA GPU and the CUDA version of OpenCV"
-        @update:modelValue="
-          (value: boolean | undefined) =>
-            value !== undefined &&
-            useCameraSettingsStore().changeCurrentPipelineSetting({ cudaAcceleration: value }, false)
         "
       />
     </template>

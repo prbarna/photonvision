@@ -19,7 +19,11 @@ package org.photonvision.vision.pipe.impl;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.opencv.core.Mat;
+import org.photonvision.common.logging.LogGroup;
+import org.photonvision.common.logging.Logger;
 import org.photonvision.jni.GpuDetectorJNI;
+import org.photonvision.vision.apriltag.AprilTagFamily;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.frame.Frame;
 import org.photonvision.vision.pipe.CVPipe;
@@ -29,25 +33,78 @@ import org.wpilib.vision.apriltag.AprilTagDetection;
 /**
  * Detects AprilTags on an NVIDIA GPU. The native detector is only loaded and created once a frame
  * is processed, so this pipe is safe to construct on machines without CUDA.
+ *
+ * <p>The tag family, decimate, blur, threads and refine edges settings are fixed inside the native
+ * detector. Check {@link #unsupportedReason} before using this pipe.
  */
 public class CudaDetectionPipe
         extends CVPipe<Frame, List<AprilTagDetection>, AprilTagPipelineSettings> {
+    private static final Logger logger = new Logger(CudaDetectionPipe.class, LogGroup.VisionModule);
+
+    /** The only tag family compiled into the native detector. */
+    public static final AprilTagFamily SUPPORTED_FAMILY = AprilTagFamily.kTag36h11;
+
     private static final long NO_DETECTOR = -1;
 
+    /** The native calls this pipe makes, so that tests can run without a GPU. */
+    interface NativeDetector {
+        boolean isAvailable();
+
+        long create(int width, int height);
+
+        void destroy(long handle);
+
+        void setCameraModel(long handle, GpuCameraModel model);
+
+        AprilTagDetection[] detect(long handle, Mat image);
+    }
+
+    private final NativeDetector nativeDetector;
+
     private long detector = NO_DETECTOR;
+    private boolean creationFailed = false;
+    private int width;
+    private int height;
     private CameraCalibrationCoefficients configuredCalibration;
+    private GpuCameraModel configuredModel;
+
+    public CudaDetectionPipe() {
+        this(new JniDetector());
+    }
+
+    CudaDetectionPipe(NativeDetector nativeDetector) {
+        this.nativeDetector = nativeDetector;
+    }
+
+    /**
+     * Returns why these settings can't run on the GPU, or null if they can. The CPU detector should
+     * be used instead when this is not null.
+     */
+    public String unsupportedReason(AprilTagPipelineSettings settings) {
+        if (settings.tagFamily != SUPPORTED_FAMILY) {
+            return "the GPU detector only supports the 36h11 tag family";
+        }
+        if (!nativeDetector.isAvailable()) return "the CUDA AprilTag library is not available";
+        if (creationFailed) return "the GPU detector could not be created";
+        return null;
+    }
 
     @Override
     protected List<AprilTagDetection> process(Frame frame) {
         var image = frame.processedImage.getMat();
         if (image.empty()) return List.of();
 
-        if (detector == NO_DETECTOR) {
-            detector = GpuDetectorJNI.createGpuDetector(640, 480); // just a guess
-        }
-        configureCalibration(frame.frameStaticProperties.cameraCalibration);
+        if (!configure(image, frame.frameStaticProperties.cameraCalibration)) return List.of();
 
-        var detections = GpuDetectorJNI.processimage(detector, image.getNativeObjAddr());
+        AprilTagDetection[] detections;
+        if (image.isContinuous()) {
+            detections = nativeDetector.detect(detector, image);
+        } else {
+            // The native detector reads the image as one block of width * height bytes.
+            var continuous = image.clone();
+            detections = nativeDetector.detect(detector, continuous);
+            continuous.release();
+        }
         if (detections == null || detections.length == 0) {
             return List.of();
         }
@@ -61,32 +118,78 @@ public class CudaDetectionPipe
         return accepted;
     }
 
-    private void configureCalibration(CameraCalibrationCoefficients calibration) {
-        if (calibration == null || calibration == configuredCalibration) return;
+    /** Matches the native detector to the image size and calibration. Returns false on failure. */
+    private boolean configure(Mat image, CameraCalibrationCoefficients calibration) {
+        if (detector != NO_DETECTOR && (image.cols() != width || image.rows() != height)) {
+            release();
+        }
+        if (detector == NO_DETECTOR) {
+            width = image.cols();
+            height = image.rows();
+            detector = nativeDetector.create(width, height);
+            if (detector < 0) {
+                logger.error("Failed to create a " + width + "x" + height + " GPU detector");
+                detector = NO_DETECTOR;
+                creationFailed = true;
+                return false;
+            }
+        }
 
-        var cameraMatrix = calibration.getCameraIntrinsicsMat();
-        var distCoeffs = calibration.getDistCoeffsMat();
-        if (cameraMatrix == null || distCoeffs == null) return;
-
-        GpuDetectorJNI.setparams(
-                detector,
-                cameraMatrix.get(0, 0)[0], // fx
-                cameraMatrix.get(0, 2)[0], // cx
-                cameraMatrix.get(1, 1)[0], // fy
-                cameraMatrix.get(1, 2)[0], // cy
-                distCoeffs.get(0, 0)[0], // k1
-                distCoeffs.get(0, 1)[0], // k2
-                distCoeffs.get(0, 2)[0], // p1
-                distCoeffs.get(0, 3)[0], // p2
-                distCoeffs.get(0, 4)[0]); // k3
+        if (configuredModel != null && calibration == configuredCalibration) return true;
+        var model =
+                calibration == null || calibration.getIntrinsicsArr().length < 9
+                        ? GpuCameraModel.uncalibrated(width, height)
+                        : GpuCameraModel.fromCalibration(calibration, width, height);
+        // Setting the model rebuilds the native detector, so skip it when nothing changed.
+        if (!model.equals(configuredModel)) nativeDetector.setCameraModel(detector, model);
         configuredCalibration = calibration;
+        configuredModel = model;
+        return true;
     }
 
     @Override
     public void release() {
         if (detector == NO_DETECTOR) return;
-        GpuDetectorJNI.destroyGpuDetector(detector);
+        nativeDetector.destroy(detector);
         detector = NO_DETECTOR;
         configuredCalibration = null;
+        configuredModel = null;
+    }
+
+    private static class JniDetector implements NativeDetector {
+        @Override
+        public boolean isAvailable() {
+            return GpuDetectorJNI.isAvailable();
+        }
+
+        @Override
+        public long create(int width, int height) {
+            return GpuDetectorJNI.createGpuDetector(width, height);
+        }
+
+        @Override
+        public void destroy(long handle) {
+            GpuDetectorJNI.destroyGpuDetector(handle);
+        }
+
+        @Override
+        public void setCameraModel(long handle, GpuCameraModel model) {
+            GpuDetectorJNI.setparams(
+                    handle,
+                    model.fx(),
+                    model.cx(),
+                    model.fy(),
+                    model.cy(),
+                    model.k1(),
+                    model.k2(),
+                    model.p1(),
+                    model.p2(),
+                    model.k3());
+        }
+
+        @Override
+        public AprilTagDetection[] detect(long handle, Mat image) {
+            return GpuDetectorJNI.processimage(handle, image.getNativeObjAddr());
+        }
     }
 }

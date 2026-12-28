@@ -29,6 +29,7 @@ import org.photonvision.common.hardware.OsImageData;
 import org.photonvision.common.hardware.Platform;
 import org.photonvision.common.networking.NetworkManager;
 import org.photonvision.common.networking.NetworkUtils;
+import org.photonvision.jni.GpuDetectorJNI;
 import org.photonvision.vision.processes.VisionModule;
 import org.photonvision.vision.processes.VisionSourceManager;
 
@@ -63,6 +64,7 @@ public class UIPhotonConfiguration {
                                         ? "Zerocopy Libcamera Working"
                                         : "",
                                 LoadJNI.hasLoaded(JNITypes.MRCAL),
+                                GpuDetectorJNI.isAvailable(),
                                 c.getNeuralNetworkProperties().getModels(),
                                 NeuralNetworkModelManager.getInstance().getSupportedBackends(),
                                 c.getHardwareConfig().deviceName.isEmpty()

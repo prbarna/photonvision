@@ -64,6 +64,7 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
             poseEstimatorPipe;
     private final MultiTargetPNPPipe multiTagPNPPipe = new MultiTargetPNPPipe();
     private final CalculateFPSPipe calculateFPSPipe = new CalculateFPSPipe();
+    private String cudaFallbackReason;
 
     private static final FrameThresholdType PROCESSING_TYPE = FrameThresholdType.GREYSCALE;
 
@@ -84,8 +85,7 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
 
         detectionPipe =
                 switch (settings.algorithm) {
-                    case Umich ->
-                            settings.cudaAcceleration ? cudaDetectionPipe : umichDetectionPipe;
+                    case Umich -> useCuda() ? cudaDetectionPipe : umichDetectionPipe;
                     case Aruco -> arucoDetectionPipe;
                 };
         // Free GPU memory once CUDA is no longer in use; the detector is recreated on demand.
@@ -112,6 +112,20 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
 
         var field = ConfigProvider.getInstance().getConfig().getFieldLayout();
         multiTagPNPPipe.setParams(new MultiTargetPNPPipeParams(calibration, field, tagModel));
+    }
+
+    /** Falls back to the CPU if CUDA is enabled but can't be used with these settings. */
+    private boolean useCuda() {
+        if (!settings.cudaAcceleration) {
+            cudaFallbackReason = null;
+            return false;
+        }
+        var reason = cudaDetectionPipe.unsupportedReason(settings);
+        if (reason != null && !reason.equals(cudaFallbackReason)) {
+            logger.warn("Detecting AprilTags on the CPU instead of with CUDA: " + reason);
+        }
+        cudaFallbackReason = reason;
+        return reason == null;
     }
 
     @Override

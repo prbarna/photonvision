@@ -27,6 +27,16 @@ The 2026 FRC game will be using 36h11 tags, which can be found [here](https://gi
 
 ## UMich settings
 
+### CUDA Acceleration
+
+Runs detection on an NVIDIA GPU, such as the one in a Jetson Orin Nano. It needs the CUDA AprilTag library. The GPU detector follows the camera resolution and calibration, but it doesn't support every setting:
+
+- Only the 36h11 family is supported. PhotonVision detects other families on the CPU.
+- Decimate, blur, threads and refine edges are fixed in the GPU detector, so those controls are disabled.
+- Lens distortion is approximated with five terms. PhotonVision logs a warning if a calibration can't be approximated to within one pixel.
+
+If the library isn't available, PhotonVision detects tags on the CPU and says so in the **AprilTag** tab.
+
 ### Decimate
 
 Decimation (also known as down-sampling) is the process of reducing the sampling frequency of a signal (in our case, the image). Increasing decimate will lead to an increased detection rate while decreasing detection distance. We recommend keeping this at the default value.

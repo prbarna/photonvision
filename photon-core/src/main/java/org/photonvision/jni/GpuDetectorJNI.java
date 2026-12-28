@@ -14,11 +14,20 @@ package org.photonvision.jni;
 import org.wpilib.vision.apriltag.AprilTagDetection;
 
 public class GpuDetectorJNI {
-    static boolean libraryLoaded = false;
+    private static final boolean available = load();
 
-    static {
-        if (!libraryLoaded) System.loadLibrary("971apriltag");
-        libraryLoaded = true;
+    private static boolean load() {
+        try {
+            System.loadLibrary("971apriltag");
+            return true;
+        } catch (UnsatisfiedLinkError e) {
+            return false;
+        }
+    }
+
+    /** Returns whether the native library was loaded. Don't call the native methods if not. */
+    public static boolean isAvailable() {
+        return available;
     }
 
     public static native long createGpuDetector(int width, int height);
