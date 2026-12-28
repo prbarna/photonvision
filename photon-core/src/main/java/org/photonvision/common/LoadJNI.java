@@ -29,7 +29,8 @@ public class LoadJNI {
         RUBIK_DETECTOR("tflite_jni"),
         RKNN_DETECTOR("rga", "rknnrt", "rknn_jni"),
         MRCAL("mrcal_jni"),
-        LIBCAMERA("photonlibcamera");
+        LIBCAMERA("photonlibcamera"),
+        CUDA_APRILTAG("971apriltag");
 
         public final String[] libraries;
 

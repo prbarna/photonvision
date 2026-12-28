@@ -320,8 +320,34 @@ jobs:
           name: photonlib-offline
           path: output/*.zip
 
+  build-cuda-apriltag:
+    # The Ubuntu version in JetPack 7.2, so that the library doesn't need a newer glibc than it has.
+    runs-on: ubuntu-24.04-arm
+    name: "Build CUDA AprilTag library"
+    env:
+      # JetPack 7.2.1 has CUDA 13.2
+      CUDA_VERSION: 13.2.86
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          java-version: 25
+          distribution: temurin
+      - name: Install CUDA
+        run: |
+          pip3 install --no-deps --target "$RUNNER_TEMP/cuda" \
+            nvidia-cuda-nvcc==$CUDA_VERSION nvidia-nvvm==$CUDA_VERSION nvidia-cuda-crt==$CUDA_VERSION \
+            nvidia-cuda-runtime==$CUDA_VERSION nvidia-cuda-cccl==$CUDA_VERSION
+          ln -s libcudart.so.13 "$RUNNER_TEMP/cuda/nvidia/cu13/lib/libcudart.so"
+          echo "$RUNNER_TEMP/cuda/nvidia/cu13/bin" >> "$GITHUB_PATH"
+      - run: photon-core/native/cuda-apriltag/build.sh build/cuda-apriltag
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cuda-apriltag-LinuxArm64
+          path: build/cuda-apriltag/lib971apriltag.so
+
   build-package-linux:
-    needs: [build-offline-docs]
+    needs: [build-offline-docs, build-cuda-apriltag]
 
     strategy:
       fail-fast: false
@@ -335,6 +361,7 @@ jobs:
             artifact-name: LinuxArm64
             arch-override: linuxarm64
             container: wpilib/aarch64-cross-debian:trixie
+            extra-options: -PcudaAprilTagLibrary=cuda-apriltag/lib971apriltag.so
 
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
@@ -364,7 +391,12 @@ jobs:
         with:
           name: built-docs
           path: photon-server/src/main/resources/web/docs
-      - run: ./gradlew photon-targeting:jar photon-server:shadowJar -PArchOverride=${{ matrix.arch-override }} -Ponly${{ matrix.arch-override }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: cuda-apriltag-LinuxArm64
+          path: cuda-apriltag
+        if: matrix.arch-override == 'linuxarm64'
+      - run: ./gradlew photon-targeting:jar photon-server:shadowJar -PArchOverride=${{ matrix.arch-override }} -Ponly${{ matrix.arch-override }} ${{ matrix.extra-options }}
       - uses: actions/upload-artifact@v7
         with:
           archive: false

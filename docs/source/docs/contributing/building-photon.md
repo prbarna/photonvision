@@ -164,6 +164,16 @@ An architecture override is required to specify the deploy target's architecture
 
 The `deploy` command is tested against Raspberry Pi coprocessors. Other similar coprocessors may work too.
 
+### Building the CUDA AprilTag Library for NVIDIA Jetsons
+
+GPU AprilTag detection needs a native library that is only packaged for `linuxarm64`, and only if you ask for it. Without it, PhotonVision detects tags on the CPU. On a Jetson Orin with JetPack 7.2.1, build it into the JAR with:
+
+```bash
+./gradlew photon-server:shadowJar -PwithCuda
+```
+
+The [README next to its source](https://github.com/prbarna/photonvision/tree/jetson-2026/photon-core/native/cuda-apriltag) explains what it needs and how to build it on another computer.
+
 ### Using PhotonLib Builds
 
 The build process automatically generates a vendordep JSON of your local build at `photon-lib/build/generated/vendordeps/photonlib.json`.

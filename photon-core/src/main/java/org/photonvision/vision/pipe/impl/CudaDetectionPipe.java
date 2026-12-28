@@ -189,7 +189,7 @@ public class CudaDetectionPipe
 
         @Override
         public AprilTagDetection[] detect(long handle, Mat image) {
-            return GpuDetectorJNI.processimage(handle, image.getNativeObjAddr());
+            return GpuDetectorJNI.processimage(handle, image);
         }
     }
 }
