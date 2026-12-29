@@ -4,18 +4,24 @@ import { type WebsocketNumberPair } from "@/types/WebsocketDataTypes";
 
 import { computed } from "vue";
 import { useStateStore } from "@/stores/StateStore";
-import { useSettingsStore } from "@/stores/settings/GeneralSettingsStore";
 import { useCameraSettingsStore } from "@/stores/settings/CameraSettingsStore";
+import { useSettingsStore } from "@/stores/settings/GeneralSettingsStore";
 import { useCustomBreakpoints } from "@/lib/Breakpoints";
 import { normalizeNumberPair } from "@/lib/PhotonUtils";
+import IconAlertCircleOutline from "~icons/mdi/alert-circle-outline";
 
 const currentPipelineSettings = computed<AprilTagPipelineSettings>(
   () => useCameraSettingsStore().currentPipelineSettings as AprilTagPipelineSettings
 );
 const algorithm = computed<FiducialAlgorithm>(() => currentPipelineSettings.value.algorithm);
+const napaFallback = computed(
+  () => algorithm.value === FiducialAlgorithm.Napa && !useSettingsStore().general.napaWorking
+);
+const activeAlgorithm = computed(() => (napaFallback.value ? FiducialAlgorithm.Umich : algorithm.value));
 const cudaSupportsFamily = computed(() => currentPipelineSettings.value.tagFamily === AprilTagFamily.Family36h11);
 const usingCuda = computed(
   () =>
+    activeAlgorithm.value === FiducialAlgorithm.Umich &&
     currentPipelineSettings.value.cudaAcceleration &&
     cudaSupportsFamily.value &&
     useSettingsStore().general.cudaAprilTagsAvailable
@@ -42,12 +48,20 @@ const interactiveCols = computed(() =>
       tooltip="Fiducial detection algorithm used by this pipeline. Switching algorithms preserves this pipeline's settings."
       :items="[
         { name: 'UMich', value: FiducialAlgorithm.Umich },
+        { name: 'NAPA', value: FiducialAlgorithm.Napa, disabled: !useSettingsStore().general.napaWorking },
         { name: 'ArUco', value: FiducialAlgorithm.Aruco }
       ]"
       :select-cols="interactiveCols"
       @update:modelValue="
         (value: FiducialAlgorithm) => useCameraSettingsStore().changeCurrentPipelineSetting({ algorithm: value }, true)
       "
+    />
+    <pv-alert
+      v-if="napaFallback"
+      class="my-2"
+      color="error"
+      :icon="IconAlertCircleOutline"
+      text="NAPA failed to load, so this pipeline is using UMich. Check journalctl logs for details."
     />
     <pv-select
       v-model="currentPipelineSettings.tagFamily"
@@ -61,7 +75,7 @@ const interactiveCols = computed(() =>
         (value: AprilTagFamily) => useCameraSettingsStore().changeCurrentPipelineSetting({ tagFamily: value }, false)
       "
     />
-    <template v-if="algorithm === FiducialAlgorithm.Umich">
+    <template v-if="activeAlgorithm === FiducialAlgorithm.Umich">
       <pv-switch
         v-model="currentPipelineSettings.cudaAcceleration"
         :switch-cols="interactiveCols"
@@ -74,7 +88,22 @@ const interactiveCols = computed(() =>
         "
       />
       <pv-alert v-if="cudaNotice" class="my-2" :color="usingCuda ? 'info' : 'warning'" :text="cudaNotice" />
+    </template>
+    <template v-if="activeAlgorithm === FiducialAlgorithm.Umich || activeAlgorithm === FiducialAlgorithm.Napa">
       <pv-slider
+        v-if="activeAlgorithm === FiducialAlgorithm.Napa"
+        v-model="currentPipelineSettings.napaMinTagPx"
+        :slider-cols="interactiveCols"
+        label="Min Tag Size"
+        tooltip="Smallest tag side length NAPA looks for, in pixels. Lower values find farther tags but reduce FPS."
+        :min="8"
+        :max="128"
+        @update:modelValue="
+          (value: number) => useCameraSettingsStore().changeCurrentPipelineSetting({ napaMinTagPx: value }, false)
+        "
+      />
+      <pv-slider
+        v-if="activeAlgorithm === FiducialAlgorithm.Umich"
         v-model="currentPipelineSettings.decimate"
         :slider-cols="interactiveCols"
         :disabled="usingCuda"
@@ -87,6 +116,7 @@ const interactiveCols = computed(() =>
         "
       />
       <pv-slider
+        v-if="activeAlgorithm === FiducialAlgorithm.Umich"
         v-model="currentPipelineSettings.blur"
         :slider-cols="interactiveCols"
         :disabled="usingCuda"
@@ -104,7 +134,7 @@ const interactiveCols = computed(() =>
         :slider-cols="interactiveCols"
         :disabled="usingCuda"
         label="Threads"
-        tooltip="Number of threads spawned by the UMich detector"
+        tooltip="Number of threads used by the detector"
         :min="1"
         :max="8"
         @update:modelValue="
@@ -134,6 +164,7 @@ const interactiveCols = computed(() =>
         "
       />
       <pv-switch
+        v-if="activeAlgorithm === FiducialAlgorithm.Umich"
         v-model="currentPipelineSettings.refineEdges"
         :switch-cols="interactiveCols"
         :disabled="usingCuda"
@@ -142,6 +173,19 @@ const interactiveCols = computed(() =>
         @update:modelValue="
           (value: boolean | undefined) =>
             value !== undefined && useCameraSettingsStore().changeCurrentPipelineSetting({ refineEdges: value }, false)
+        "
+      />
+      <pv-switch
+        v-if="activeAlgorithm === FiducialAlgorithm.Napa"
+        v-model="currentPipelineSettings.napaFitTagEdges"
+        :disabled="currentPipelineSettings.tagFamily !== AprilTagFamily.Family36h11"
+        :switch-cols="interactiveCols"
+        label="Fit Tag Edges"
+        tooltip="Experimental. Refits the corners of 36h11 tags to all of their edges, which can help with blurred or overexposed tags but reduces FPS. Calibrate the camera first."
+        @update:modelValue="
+          (value: boolean | undefined) =>
+            value !== undefined &&
+            useCameraSettingsStore().changeCurrentPipelineSetting({ napaFitTagEdges: value }, false)
         "
       />
     </template>

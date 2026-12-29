@@ -1,0 +1,210 @@
+diff --git a/src/napa_vision/_native/core/banded_labelling.c b/src/napa_vision/_native/core/banded_labelling.c
+index 8b09569..b60cfcd 100644
+--- a/src/napa_vision/_native/core/banded_labelling.c
++++ b/src/napa_vision/_native/core/banded_labelling.c
+@@ -223,7 +223,33 @@ static int threshold_fine(napa_detector *det, int lw, int lh) {
+     return threshold_fine_rows(det, lw, lh);
+ }
+ 
++/* Lets the dense_threshold hook fill in level_bits, if this level needs only the plain tile threshold. */
++static int threshold_outside(napa_detector *det, int lw, int lh, int factor, int split, int shadow) {
++    if (!det->dense_threshold || factor != 1 || split || shadow || det->level_half || det->rake_deferred ||
++        det->rescue_floor || det->boxed_source || det->contour_width || det->level_extrema_in || det->level_extrema_out)
++        return 0;
++    const int th = (lh + TILE - 1) / TILE;
++    if ((size_t)th > det->dense_capacity) {
++        uint8_t *p = (uint8_t *)grown(det->dense_rows, &det->dense_capacity, (size_t)th, 1);
++        if (p == NULL) return 0;
++        det->dense_rows = p;
++    }
++    const napa_dense_level level = {
++        det->level_view ? det->level_view : det->level, det->level_view ? det->level_view_pitch : (size_t)lw, lw, lh,
++        det->floors, det->floor_cols, det->floor_rows, det->level_contrast_min,
++        det->level_bits, (lw + 63) / 64 + 1, det->dense_rows
++    };
++    return det->dense_threshold(det->dense_context, &level) == 0;
++}
++
+ static int threshold_level(napa_detector *det, int lw, int lh, int factor, int split, int shadow) {
++    if (threshold_outside(det, lw, lh, factor, split, shadow)) {
++        det->dense_ready = 1;
++        const int n = pool_for(det, (size_t)lw * lh) ? threshold_banded(det, lw, lh, factor, 0, NULL)
++                                                     : threshold_rows(det, lw, lh, factor, 0, 0);
++        det->dense_ready = 0;
++        return n;
++    }
+     if (!split && pool_for(det, (size_t)lw * lh)) return threshold_banded(det, lw, lh, factor, shadow, NULL);
+     return threshold_rows(det, lw, lh, factor, split, shadow);
+ }
+diff --git a/src/napa_vision/_native/core/lifecycle.c b/src/napa_vision/_native/core/lifecycle.c
+index 76fb4a8..460733f 100644
+--- a/src/napa_vision/_native/core/lifecycle.c
++++ b/src/napa_vision/_native/core/lifecycle.c
+@@ -150,6 +150,7 @@ void napa_destroy(napa_detector *det) {
+     free(det->first_fits.entries), free(det->first_fits.slots);
+     free(det->first_fits.decodes), free(det->first_fits.decode_slots);
+     free(det->level_bits);
++    free(det->dense_rows);
+     scratch_free(&det->scratch);
+     free(det->contour_tiles);
+     free(det->floors);
+@@ -157,6 +158,10 @@ void napa_destroy(napa_detector *det) {
+     free(det);
+ }
+ 
++void napa_set_dense_threshold(napa_detector *det, napa_dense_threshold threshold, void *context) {
++    if (det != NULL) det->dense_threshold = threshold, det->dense_context = context;
++}
++
+ static void *grown(void *p, size_t *cap, size_t need, size_t elem) {
+     if (need > SIZE_MAX / elem) return NULL;
+     void *q = realloc(p, need * elem);
+diff --git a/src/napa_vision/_native/core/rake_label.c b/src/napa_vision/_native/core/rake_label.c
+index 654608c..dff8480 100644
+--- a/src/napa_vision/_native/core/rake_label.c
++++ b/src/napa_vision/_native/core/rake_label.c
+@@ -54,7 +54,8 @@ static label_context label_context_for(napa_detector *det) {
+         .contour_tiles = det->contour_width ? det->contour_tiles : NULL,
+         .level_extrema_in = det->level_extrema_in, .level_extrema_out = det->level_extrema_out,
+         .runs = det->runs, .parent = det->parent, .scratch = &det->scratch, .level_bits = det->level_bits,
+-        .popcnt = det->popcnt, .avx2 = det->avx2
++        .popcnt = det->popcnt, .avx2 = det->avx2,
++        .dense_rows = det->dense_ready ? det->dense_rows : NULL
+     };
+     return ctx;
+ }
+diff --git a/src/napa_vision/_native/core/rake_threshold_index.c b/src/napa_vision/_native/core/rake_threshold_index.c
+index 3670e5b..9089cfa 100644
+--- a/src/napa_vision/_native/core/rake_threshold_index.c
++++ b/src/napa_vision/_native/core/rake_threshold_index.c
+@@ -555,6 +555,59 @@ static NAPA_FORCE_INLINE int threshold_index_impl(const label_context *ctx, cons
+     }
+     return n;
+ }
++/* threshold_index_impl's labelling alone, on level_bits a napa_dense_threshold filled in. */
++static NAPA_FORCE_INLINE int label_dense_impl(const label_context *ctx, int lw, int lh, int factor, const int hw, int ty0, int ty1) {
++    uint64_t masks[3][INDEX_WORDS];
++    int32_t prefixes[3][INDEX_WORDS];
++    uint64_t flags[2][INDEX_WORDS];
++    uint64_t *pair_scratch[3] = {flags[0], flags[1], masks[2]};
++    int n = 0, prev_y = -2;
++    (void)hw;
++    for (int ty = ty0; ty < ty1; ty++) {
++        if (!ctx->dense_rows[ty]) continue;
++        const int y0 = ty * TILE, y1 = y0 + TILE < lh ? y0 + TILE : lh;
++        for (int y = y0; y < y1; y += 2) {
++            const int has_bottom = y + 1 < y1, side = (y >> 1) & 1;
++            row_link *rank = ctx->scratch->pair_rank + (size_t)side * (lw / 2 + 2);
++            const row_link *prank = prev_y == y - 1 ? ctx->scratch->pair_rank + (size_t)(side ^ 1) * (lw / 2 + 2) : NULL;
++#if defined(NAPA_SSSE3_DISPATCH)
++            if (hw) {
++#ifndef NAPA_MSVC
++                if (ctx->popcnt & 2)
++                    n = label_row_pair_x86_bmi2(ctx, lw, lh, factor, y, has_bottom, n, prank, rank,
++                                                masks[side], prefixes[side], masks[side ^ 1], prefixes[side ^ 1],
++                                                pair_scratch, prefixes[2]);
++                else
++#endif
++                    n = label_row_pair_x86(ctx, lw, lh, factor, y, has_bottom, n, prank, rank,
++                                           masks[side], prefixes[side], masks[side ^ 1], prefixes[side ^ 1],
++                                           pair_scratch, prefixes[2]);
++            } else
++#endif
++#ifdef NAPA_NEON64_LE
++            n = label_row_pair_neon(ctx, lw, lh, factor, y, has_bottom, n, prank, rank, masks, prefixes, side,
++                                    pair_scratch);
++#else
++            n = label_row_pair(ctx, lw, lh, factor, y, has_bottom, n, prank, rank,
++                               masks[side], prefixes[side], pair_scratch, prefixes[2]);
++#endif
++            prev_y = y + has_bottom;
++        }
++    }
++    return n;
++}
++#ifdef NAPA_SSSE3_DISPATCH
++NAPA_TARGET("popcnt") static NAPA_NOINLINE int label_dense_popcnt(const label_context *ctx, int lw, int lh, int factor, int ty0, int ty1) {
++    return label_dense_impl(ctx, lw, lh, factor, 1, ty0, ty1);
++}
++#endif
++static NAPA_NOINLINE int label_dense(const label_context *ctx, int lw, int lh, int factor, int ty0, int ty1) {
++#ifdef NAPA_SSSE3_DISPATCH
++    if (ctx->popcnt) return label_dense_popcnt(ctx, lw, lh, factor, ty0, ty1);
++#endif
++    return label_dense_impl(ctx, lw, lh, factor, 0, ty0, ty1);
++}
++
+ static int threshold_index_generic(const label_context *ctx, const label_contacts *contacts,
+                                    int lw, int lh, int factor, int split, int shadow, int ty0, int ty1, int base) {
+     if (!split && !shadow) return threshold_index_impl(ctx, contacts, lw, lh, factor, 0, 0, 0, ty0, ty1, base, 0);
+@@ -569,6 +622,7 @@ NAPA_TARGET("popcnt") static NAPA_NOINLINE int threshold_index_popcnt(const labe
+ #endif
+ static int threshold_context(const label_context *ctx, const label_contacts *contacts,
+                                    int lw, int lh, int factor, int split, int shadow, int ty0, int ty1, int base) {
++    if (ctx->dense_rows) return label_dense(ctx, lw, lh, factor, ty0, ty1);
+ #ifdef NAPA_SSSE3_DISPATCH
+     if (ctx->popcnt) return threshold_index_popcnt(ctx, contacts, lw, lh, factor, split, shadow, ty0, ty1, base);
+ #endif
+diff --git a/src/napa_vision/_native/core/types.c b/src/napa_vision/_native/core/types.c
+index 930a15d..ef30714 100644
+--- a/src/napa_vision/_native/core/types.c
++++ b/src/napa_vision/_native/core/types.c
+@@ -198,6 +198,7 @@ typedef struct {
+     uint64_t *level_bits;
+     int popcnt, avx2;
+     const uint8_t *tile_mask; /* for threshold_masked: 0xff keeps a tile's threshold, 0 clears it */
++    const uint8_t *dense_rows; /* level_bits are filled in already; 0 marks a row of tiles without dark samples */
+ } label_context;
+ 
+ typedef struct {
+@@ -338,6 +339,11 @@ struct napa_detector {
+     const struct image_view *boxed_source;
+     uint8_t level_half;
+     uint8_t limit_half_cap;
++    napa_dense_threshold dense_threshold;
++    void *dense_context;
++    uint8_t *dense_rows;
++    size_t dense_capacity;
++    int dense_ready;
+     label_scratch scratch;
+     napa_run *runs;
+     int32_t *parent; /* >= 0 is a union-find link; < 0 is -component_index - 1 after aggregation. */
+diff --git a/src/napa_vision/_native/napa_core.h b/src/napa_vision/_native/napa_core.h
+index 04ccf9f..e7e4ddd 100644
+--- a/src/napa_vision/_native/napa_core.h
++++ b/src/napa_vision/_native/napa_core.h
+@@ -5,6 +5,7 @@
+ #ifndef NAPA_CORE_H
+ #define NAPA_CORE_H
+ 
++#include <stddef.h>
+ #include <stdint.h>
+ 
+ #ifdef __cplusplus
+@@ -207,6 +208,26 @@ NAPA_API int napa_gray_from_pixels(napa_detector *det, const uint8_t *src, int w
+  * the cores, leave it at 1. Applies to every later call on this detector. 0, -1 for an invalid count, or -2 if the
+  * threads or their per-thread state can't be allocated (the previous setting stays). */
+ NAPA_API int napa_set_threads(napa_detector *det, int threads);
++/* PhotonVision's addition, not part of NAPA: runs the tile threshold of densely sampled levels elsewhere, such as on a
++ * GPU. The hook marks each pixel darker than its tile's threshold in `bits` (`bit_stride` words per row, the first pixel
++ * in bit 0) and clears the rest of every row it fills in. Tiles are 4x4 pixels. A tile's threshold is (min + max + 1) / 2
++ * over the 3x3 tiles around it, or 0 if their range is below contrast_min or below the tile's floor. floors has
++ * floor_cols x floor_rows entries, one for each 64x64 pixels. The hook sets tile_rows to 0 for each row of tiles whose
++ * thresholds are all 0, whose bits it may leave alone, and to 1 for the others. It returns 0, or anything else to have
++ * NAPA do the work itself. Detections are the same either way. */
++typedef struct {
++    const uint8_t *pixels;
++    size_t pitch; /* bytes per row */
++    int width, height;
++    const uint8_t *floors;
++    int floor_cols, floor_rows;
++    int contrast_min;
++    uint64_t *bits;
++    int bit_stride;
++    uint8_t *tile_rows;
++} napa_dense_level;
++typedef int (*napa_dense_threshold)(void *context, const napa_dense_level *level);
++NAPA_API void napa_set_dense_threshold(napa_detector *det, napa_dense_threshold threshold, void *context);
+ /* A tag's mean border-width bias, in cells, at the given corners: positive when the black border reads narrow.
+  * Samples raw pixels in frame coordinates without gamma linearization. If edge_cells is
+  * not NULL it receives the width of the blurred outer edges in cells, or NaN if they could not be fitted.

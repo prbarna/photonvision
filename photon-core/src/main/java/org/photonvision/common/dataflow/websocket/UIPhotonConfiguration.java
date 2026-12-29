@@ -65,6 +65,7 @@ public class UIPhotonConfiguration {
                                         : "",
                                 LoadJNI.hasLoaded(JNITypes.MRCAL),
                                 GpuDetectorJNI.isAvailable(),
+                                LoadJNI.hasLoaded(JNITypes.NAPA),
                                 c.getNeuralNetworkProperties().getModels(),
                                 NeuralNetworkModelManager.getInstance().getSupportedBackends(),
                                 c.getHardwareConfig().deviceName.isEmpty()

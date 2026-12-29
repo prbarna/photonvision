@@ -20,6 +20,8 @@ package org.photonvision.vision.pipeline;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.photonvision.common.LoadJNI;
+import org.photonvision.common.LoadJNI.JNITypes;
 import org.photonvision.common.configuration.ConfigProvider;
 import org.photonvision.common.dataflow.structures.Packet;
 import org.photonvision.common.logging.LogGroup;
@@ -37,6 +39,7 @@ import org.photonvision.vision.pipe.impl.CalculateFPSPipe;
 import org.photonvision.vision.pipe.impl.CudaDetectionPipe;
 import org.photonvision.vision.pipe.impl.MultiTargetPNPPipe;
 import org.photonvision.vision.pipe.impl.MultiTargetPNPPipe.MultiTargetPNPPipeParams;
+import org.photonvision.vision.pipe.impl.NapaDetectionPipe;
 import org.photonvision.vision.pipe.impl.PoseEstimatorPipeParams;
 import org.photonvision.vision.pipe.impl.UmichDetectionPipe;
 import org.photonvision.vision.pipe.impl.UmichPoseEstimatorPipe;
@@ -57,6 +60,7 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
     private final UmichDetectionPipe umichDetectionPipe = new UmichDetectionPipe();
     private final CudaDetectionPipe cudaDetectionPipe = new CudaDetectionPipe();
     private final ArucoDetectionPipe arucoDetectionPipe = new ArucoDetectionPipe();
+    private final NapaDetectionPipe napaDetectionPipe = new NapaDetectionPipe();
     private final UmichPoseEstimatorPipe umichPoseEstimatorPipe = new UmichPoseEstimatorPipe();
     private final ArucoPoseEstimatorPipe arucoPoseEstimatorPipe = new ArucoPoseEstimatorPipe();
     private CVPipe<Frame, List<AprilTagDetection>, AprilTagPipelineSettings> detectionPipe;
@@ -83,10 +87,15 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
         // Sanitize thread count - not supported to have fewer than 1 threads.
         settings.threads = Math.max(1, settings.threads);
 
+        var algorithm = settings.algorithm;
+        if (algorithm == FiducialAlgorithm.Napa && !LoadJNI.hasLoaded(JNITypes.NAPA)) {
+            algorithm = FiducialAlgorithm.Umich;
+        }
         detectionPipe =
-                switch (settings.algorithm) {
+                switch (algorithm) {
                     case Umich -> useCuda() ? cudaDetectionPipe : umichDetectionPipe;
                     case Aruco -> arucoDetectionPipe;
+                    case Napa -> napaDetectionPipe;
                 };
         // Free GPU memory once CUDA is no longer in use; the detector is recreated on demand.
         if (detectionPipe != cudaDetectionPipe) cudaDetectionPipe.release();
@@ -104,7 +113,7 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
         var tagModel = isTag16h5 ? TargetModel.kAprilTag16h5 : TargetModel.kAprilTag36h11;
         poseEstimatorPipe =
                 switch (settings.algorithm) {
-                    case Umich -> umichPoseEstimatorPipe;
+                    case Umich, Napa -> umichPoseEstimatorPipe;
                     case Aruco -> arucoPoseEstimatorPipe;
                 };
         poseEstimatorPipe.setParams(
@@ -219,6 +228,7 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
         umichDetectionPipe.release();
         cudaDetectionPipe.release();
         arucoDetectionPipe.release();
+        napaDetectionPipe.release();
         umichPoseEstimatorPipe.release();
         arucoPoseEstimatorPipe.release();
         multiTagPNPPipe.release();
