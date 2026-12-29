@@ -9,7 +9,11 @@ The target is JetPack 7.2.1 (Ubuntu 24.04, CUDA 13.2, TensorRT 10.16).
 ## Build and install
 
 ```bash
-sudo apt install nvidia-jetpack cmake g++
+TRT=10.16.2.10-1+cuda13.2
+sudo apt install cmake g++ openjdk-25-jdk-headless cuda-toolkit-13-2 \
+  libnvinfer-dev=$TRT libnvinfer-headers-dev=$TRT libnvinfer-safe-headers-dev=$TRT libnvinfer10=$TRT \
+  libnvonnxparsers-dev=$TRT libnvonnxparsers10=$TRT
+export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-arm64
 cmake -S tensorrt-jni -B tensorrt-jni/build
 cmake --build tensorrt-jni/build
 ctest --test-dir tensorrt-jni/build
@@ -17,7 +21,9 @@ sudo cmake --install tensorrt-jni/build
 sudo systemctl restart photonvision
 ```
 
-This needs a JDK for `jni.h`. If CMake can't find it, set `JAVA_HOME`.
+Don't install `nvidia-jetpack` for this. It now installs JetPack 7.2.2's TensorRT 11.4, which this code isn't written for.
+
+The JDK is only needed for `jni.h`. If yours is somewhere else, change `JAVA_HOME`.
 
 `-DBUILD_JNI=OFF` builds only the tests of the output decoding, which need neither CUDA nor a Jetson.
 
