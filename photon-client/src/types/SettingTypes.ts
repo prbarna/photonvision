@@ -12,6 +12,7 @@ export interface GeneralSettings {
   wpilibArch?: string;
   mrCalWorking: boolean;
   cudaAprilTagsAvailable: boolean;
+  napaWorking: boolean;
   availableModels: ObjectDetectionModelProperties[];
   supportedBackends: string[];
   conflictingHostname: boolean;

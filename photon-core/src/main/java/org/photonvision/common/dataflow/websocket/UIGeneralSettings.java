@@ -29,6 +29,7 @@ public class UIGeneralSettings {
             String gpuAcceleration,
             boolean mrCalWorking,
             boolean cudaAprilTagsAvailable,
+            boolean napaWorking,
             NeuralNetworkModelsSettings.ModelProperties[] availableModels,
             List<String> supportedBackends,
             String hardwareModel,
@@ -41,6 +42,7 @@ public class UIGeneralSettings {
         this.gpuAcceleration = gpuAcceleration;
         this.mrCalWorking = mrCalWorking;
         this.cudaAprilTagsAvailable = cudaAprilTagsAvailable;
+        this.napaWorking = napaWorking;
         this.availableModels = availableModels;
         this.supportedBackends = supportedBackends;
         this.hardwareModel = hardwareModel;
@@ -55,6 +57,7 @@ public class UIGeneralSettings {
     public String gpuAcceleration;
     public boolean mrCalWorking;
     public boolean cudaAprilTagsAvailable;
+    public boolean napaWorking;
     public NeuralNetworkModelsSettings.ModelProperties[] availableModels;
     public List<String> supportedBackends;
     public String hardwareModel;
