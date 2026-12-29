@@ -6,12 +6,23 @@ It is built for JetPack 7.2.1 (Ubuntu 24.04, CUDA 13.2). It won't load on JetPac
 
 ## Building on a Jetson
 
-This needs the CUDA toolkit from JetPack, JDK 25, CMake 3.28 or later, and an internet connection. From the root of the repository:
+This needs the CUDA toolkit from JetPack, JDK 25, CMake 3.28 or later, and an internet connection. The full JAR also needs g++ 14, for PhotonVision's own native code, and [Node.js 24](https://nodejs.org/en/download/), for the web interface. Ubuntu's `nodejs` package is too old. From the root of the repository:
 
 ```bash
-sudo apt install cmake g++ patch openjdk-25-jdk-headless
-./gradlew photon-server:shadowJar -PwithCuda
+sudo apt install cmake g++ g++-14 patch openjdk-25-jdk-headless cuda-toolkit-13-2
+export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-arm64
+./gradlew photon-targeting:jar photon-server:shadowJar -PwithCuda -PArchOverride=linuxarm64 -Ponlylinuxarm64
 ```
+
+CMake can't find JDK 25 if `JAVA_HOME` isn't set. `photon-targeting:jar` and `-Ponlylinuxarm64` build PhotonVision's own native library. Without them the JAR builds, but PhotonVision exits when it starts with "Could not find library photontargetingJNI".
+
+To check that the GPU finds the same tags as the CPU, which needs neither g++ 14 nor Node.js:
+
+```bash
+./gradlew photon-core:test -PwithCuda -PArchOverride=linuxarm64 --tests '*CudaCpuComparisonTest'
+```
+
+The tests are skipped if there is no usable GPU, so check that they passed.
 
 To build only the library, run `photon-core/native/cuda-apriltag/build.sh <build directory>`. Set `CUDA_APRILTAG_JOBS=1` if it runs out of memory.
 
