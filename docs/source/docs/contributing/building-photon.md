@@ -169,7 +169,7 @@ The `deploy` command is tested against Raspberry Pi coprocessors. Other similar 
 GPU AprilTag detection needs a native library that is only packaged for `linuxarm64`, and only if you ask for it. Without it, PhotonVision detects tags on the CPU. On a Jetson Orin with JetPack 7.2.1, build it into the JAR with:
 
 ```bash
-./gradlew photon-server:shadowJar -PwithCuda
+./gradlew photon-targeting:jar photon-server:shadowJar -PwithCuda -PArchOverride=linuxarm64 -Ponlylinuxarm64
 ```
 
 The [README next to its source](https://github.com/prbarna/photonvision/tree/jetson-2026/photon-core/native/cuda-apriltag) explains what it needs and how to build it on another computer.
