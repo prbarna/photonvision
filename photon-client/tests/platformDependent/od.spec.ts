@@ -6,7 +6,7 @@ import path from "path";
 const fakeModelName = "FAKE-MODEL";
 const fakeLabels = "test, 1, woof";
 const newModelName = "foo-bar";
-const platforms = ["LINUX_RK3588_64", "LINUX_QCS6490"];
+const platforms = ["LINUX_RK3588_64", "LINUX_QCS6490", "LINUX_JETSON"];
 
 for (const platform of platforms) {
   test.describe(`Platform: ${platform}`, () => {
@@ -21,8 +21,10 @@ for (const platform of platforms) {
         await expect(page.getByRole("main")).toContainText("Linux AARCH 64-bit with RK3588");
       } else if (platform.endsWith("QCS6490")) {
         await expect(page.getByRole("main")).toContainText("Linux AARCH 64-bit with QCS6490");
+      } else if (platform.endsWith("JETSON")) {
+        await expect(page.getByRole("main")).toContainText("Linux AARCH 64-bit with NVIDIA Jetson");
       }
-      await expect(page.getByText("Object Detection")).toBeVisible();
+      await expect(page.getByText("Object Detection", { exact: true })).toBeVisible();
     });
 
     test("Upload model", async ({ page }) => {
@@ -38,7 +40,7 @@ for (const platform of platforms) {
       await page.getByRole("combobox", { name: "Model Version" }).click();
       await page.getByRole("option", { name: "YOLOv8" }).click();
 
-      const modelExtension = platform.endsWith("RK3588_64") ? "rknn" : "tflite";
+      const modelExtension = platform.endsWith("RK3588_64") ? "rknn" : platform.endsWith("JETSON") ? "onnx" : "tflite";
       const modelFile = `${fakeModelName}.${modelExtension}`;
       await page
         .locator(`input[type="file"][accept=".${modelExtension}"]`)

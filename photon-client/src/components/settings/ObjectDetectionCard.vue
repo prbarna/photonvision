@@ -201,6 +201,11 @@ const handleBulkImport = async () => {
                   640x640 YOLOv8 and YOLOv11 models trained and converted to `.tflite` format for QCS6490 compatible
                   backends are currently supported!
                 </span>
+                <span v-else-if="useSettingsStore().general.supportedBackends?.includes('TENSORRT')"
+                  >Upload a new object detection model to this device that can be used in a pipeline. Note that ONLY
+                  YOLOv8 and YOLOv11 models exported to `.onnx` format without NMS are currently supported! The import
+                  compiles the model for this device's GPU, which takes a few minutes.
+                </span>
                 <span v-else>
                   If you're seeing this, something broke; please file a ticket and tell us the details of your
                   situation.</span
@@ -214,7 +219,9 @@ const handleBulkImport = async () => {
                         ? '.rknn'
                         : useSettingsStore().general.supportedBackends?.includes('RUBIK')
                           ? '.tflite'
-                          : ''
+                          : useSettingsStore().general.supportedBackends?.includes('TENSORRT')
+                            ? '.onnx'
+                            : ''
                     "
                   />
                   <pv-text-field

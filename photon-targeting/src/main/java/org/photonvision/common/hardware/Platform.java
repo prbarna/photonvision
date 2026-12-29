@@ -55,12 +55,13 @@ public enum Platform {
             false,
             OSType.LINUX,
             true), // QCS6490 SBCs
-    LINUX_AARCH64(
-            "Linux AARCH64",
+    LINUX_JETSON(
+            "Linux AARCH 64-bit with NVIDIA Jetson",
             Platform::getLinuxDeviceTreeModel,
             false,
             OSType.LINUX,
-            true), // Jetson Nano, Jetson TX2
+            true),
+    LINUX_AARCH64("Linux AARCH64", Platform::getLinuxDeviceTreeModel, false, OSType.LINUX, true),
 
     // PhotonVision Supported (Manual build/install)
     LINUX_ARM64(
@@ -136,12 +137,12 @@ public enum Platform {
         return currentPlatform == LINUX_QCS6490 || Platform.isRubik();
     }
 
-    public static boolean isRaspberryPi() {
-        return currentPlatform.isPi;
+    public static boolean isJetson() {
+        return currentPlatform == LINUX_JETSON || Platform.isJetsonSBC();
     }
 
-    public static boolean isJetson() {
-        return Platform.isJetsonSBC();
+    public static boolean isRaspberryPi() {
+        return currentPlatform.isPi;
     }
 
     public static String getPlatformName() {
@@ -249,7 +250,7 @@ public enum Platform {
             } else if (isJetsonSBC()) {
                 if (OS_ARCH.equals("aarch64") || OS_ARCH.equals("arm64")) {
                     // TODO - do we need to check OS version?
-                    return LINUX_AARCH64;
+                    return LINUX_JETSON;
                 } else {
                     // Unknown/exotic installation
                     return UNKNOWN;
