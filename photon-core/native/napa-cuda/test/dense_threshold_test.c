@@ -132,18 +132,19 @@ static int check(const char* name, const uint8_t* image, int width, int height,
       "%-28.28s %4dx%-4d min %2d, %d threads: %3d tags, hook used %d times, %s",
       name, width, height, min_tag_px, threads, count, hook_calls,
       passed ? "same" : "DIFFERENT");
-  if (timed && hook_calls) {
+  if (timed) {
     napa_set_dense_threshold(det, NULL, NULL);
-    const double without =
-        median_time(det, image, width, height, stride, &params);
+    printf(", %.2f ms without it",
+           median_time(det, image, width, height, stride, &params));
+  }
+  if (timed && hook_calls) {
     napa_set_dense_threshold(det, TestThreshold, NULL);
     const double with = median_time(det, image, width, height, stride, &params);
     replay.ready = 0;
     napa_set_dense_threshold(det, replay_threshold, NULL);
     const double limit =
         median_time(det, image, width, height, stride, &params);
-    printf(", %.2f ms without it, %.2f ms with it, %.2f ms if it took no time",
-           without, with, limit);
+    printf(", %.2f ms with it, %.2f ms if it took no time", with, limit);
   }
   printf("\n");
   napa_destroy(det);
