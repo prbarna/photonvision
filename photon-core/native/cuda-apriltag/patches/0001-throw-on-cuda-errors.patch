@@ -1,0 +1,120 @@
+--- a/frc/orin/cuda.h
++++ b/frc/orin/cuda.h
+@@ -3,6 +3,8 @@
+ 
+ #include <chrono>
+ #include <span>
++#include <sstream>
++#include <stdexcept>
+ 
+ #include "absl/log/absl_check.h"
+ #include "absl/log/absl_log.h"
+@@ -10,13 +12,47 @@
+ #include "cuda_runtime.h"
+ #include "device_launch_parameters.h"
+ 
+-// CHECKs that a cuda method returned success.
+-// TODO(austin): This will not handle if and else statements quite right, fix if
+-// we care.
+-#define CHECK_CUDA(condition)                                                  \
+-  if (auto c = condition)                                                      \
+-  ABSL_LOG(FATAL) << "Check failed: " #condition " (" << cudaGetErrorString(c) \
+-                  << ") "
++namespace frc::apriltag {
++
++// Thrown when a CUDA call fails.
++class CudaError : public std::runtime_error {
++ public:
++  using std::runtime_error::runtime_error;
++};
++
++// Collects a message and throws it as a CudaError at the end of the statement.
++class CudaErrorThrower {
++ public:
++  CudaErrorThrower(const char *condition, cudaError_t error, const char *file,
++                   int line) {
++    stream_ << file << ":" << line << " Check failed: " << condition << " ("
++            << cudaGetErrorString(error) << ") ";
++  }
++  ~CudaErrorThrower() noexcept(false) { throw CudaError(stream_.str()); }
++
++  template <typename T>
++  CudaErrorThrower &operator<<(const T &value) {
++    stream_ << value;
++    return *this;
++  }
++
++ private:
++  std::ostringstream stream_;
++};
++
++}  // namespace frc::apriltag
++
++// PhotonVision: throws CudaError if a cuda method fails, rather than aborting,
++// because aborting would take the whole JVM down.
++#define CHECK_CUDA(condition)                                               \
++  if (cudaError_t cuda_error = (condition); cuda_error != cudaSuccess)      \
++  ::frc::apriltag::CudaErrorThrower(#condition, cuda_error, __FILE__, __LINE__)
++
++// For destructors, which must not throw.
++#define LOG_IF_CUDA_ERROR(condition)                                        \
++  if (cudaError_t cuda_error = (condition); cuda_error != cudaSuccess)      \
++  ABSL_LOG(ERROR) << "Failed: " #condition " ("                             \
++                  << cudaGetErrorString(cuda_error) << ") "
+ 
+ namespace frc::apriltag {
+ 
+@@ -33,7 +69,7 @@
+   CudaStream(const CudaStream &&) noexcept = delete;
+   CudaStream &operator=(const CudaStream &&) noexcept = delete;
+ 
+-  virtual ~CudaStream() { CHECK_CUDA(cudaStreamDestroy(stream_)); }
++  virtual ~CudaStream() { LOG_IF_CUDA_ERROR(cudaStreamDestroy(stream_)); }
+ 
+   // Returns the stream.
+   cudaStream_t get() { return stream_; }
+@@ -60,7 +96,7 @@
+   CudaEvent(const CudaEvent &&) noexcept = delete;
+   CudaEvent &operator=(const CudaEvent &&) noexcept = delete;
+ 
+-  virtual ~CudaEvent() { CHECK_CUDA(cudaEventDestroy(event_)); }
++  virtual ~CudaEvent() { LOG_IF_CUDA_ERROR(cudaEventDestroy(event_)); }
+ 
+   // Returns the event.
+   cudaEvent_t get() { return event_; }
+@@ -102,7 +138,7 @@
+   HostMemory(const HostMemory &&) noexcept = delete;
+   HostMemory &operator=(const HostMemory &&) noexcept = delete;
+ 
+-  virtual ~HostMemory() { CHECK_CUDA(cudaFreeHost(span_.data())); }
++  virtual ~HostMemory() { LOG_IF_CUDA_ERROR(cudaFreeHost(span_.data())); }
+ 
+   // Returns a pointer to the memory.
+   T *get() { return span_.data(); }
+@@ -150,7 +186,7 @@
+   MappedHostMemory(const MappedHostMemory &&) noexcept = delete;
+   MappedHostMemory &operator=(const MappedHostMemory &&) noexcept = delete;
+ 
+-  virtual ~MappedHostMemory() { CHECK_CUDA(cudaFreeHost(span_.data())); }
++  virtual ~MappedHostMemory() { LOG_IF_CUDA_ERROR(cudaFreeHost(span_.data())); }
+ 
+   // Returns the pointer for the host to read through.  Volatile because the
+   // GPU writes it behind the compiler's back.
+@@ -187,7 +223,7 @@
+   GpuMemory(const GpuMemory &&) noexcept = delete;
+   GpuMemory &operator=(const GpuMemory &&) noexcept = delete;
+ 
+-  virtual ~GpuMemory() { CHECK_CUDA(cudaFree(memory_)); }
++  virtual ~GpuMemory() { LOG_IF_CUDA_ERROR(cudaFree(memory_)); }
+ 
+   // Returns the device pointer to the memory.
+   T *get() { return memory_; }
+@@ -296,7 +332,7 @@
+   UnifiedMemory(const UnifiedMemory &&) noexcept = delete;
+   UnifiedMemory &operator=(const UnifiedMemory &&) noexcept = delete;
+ 
+-  virtual ~UnifiedMemory() { CHECK_CUDA(cudaFree(span_.data())); }
++  virtual ~UnifiedMemory() { LOG_IF_CUDA_ERROR(cudaFree(span_.data())); }
+ 
+   // Returns a pointer to the memory.
+   T *get() { return span_.data(); }

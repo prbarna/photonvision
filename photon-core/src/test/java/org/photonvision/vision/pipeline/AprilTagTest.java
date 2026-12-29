@@ -235,6 +235,30 @@ public class AprilTagTest {
         }
     }
 
+    /**
+     * CUDA can't detect 16h5, and most machines don't have CUDA at all. Tags must be found either
+     * way.
+     */
+    @ParameterizedTest
+    @CsvSource({"kTag36h11, kTag1_640_480, 1", "kTag16h5, kTag_corner_1280, 4"})
+    public void testCudaAccelerationFallsBackToCpu(
+            AprilTagFamily family, TestUtils.ApriltagTestImages image, int expectedId) {
+        try (var pipeline = new AprilTagPipeline();
+                var frameProvider =
+                        new FileFrameProvider(
+                                TestUtils.getApriltagImagePath(image, false),
+                                TestUtils.WPI2020Image.FOV)) {
+            frameProvider.requestFrameThresholdType(pipeline.getThresholdType());
+            pipeline.getSettings().cudaAcceleration = true;
+            pipeline.getSettings().tagFamily = family;
+
+            try (var result = pipeline.run(frameProvider.get(), QuirkyCamera.DefaultCamera)) {
+                assertEquals(1, result.targets.size());
+                assertEquals(expectedId, result.targets.getFirst().getFiducialId());
+            }
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"Umich, false", "Aruco, false", "Aruco, true"})
     public void testMultiTagPreservesTagOrientation(

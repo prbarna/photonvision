@@ -12,4 +12,5 @@ generatedFileExclude {
 
 licenseUpdateExclude {
   CombinedRuntimeLoader.java
+  GpuDetectorJNI.java
 }

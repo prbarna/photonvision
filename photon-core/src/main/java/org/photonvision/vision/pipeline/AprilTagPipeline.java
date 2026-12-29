@@ -34,6 +34,7 @@ import org.photonvision.vision.pipe.CVPipe;
 import org.photonvision.vision.pipe.impl.ArucoDetectionPipe;
 import org.photonvision.vision.pipe.impl.ArucoPoseEstimatorPipe;
 import org.photonvision.vision.pipe.impl.CalculateFPSPipe;
+import org.photonvision.vision.pipe.impl.CudaDetectionPipe;
 import org.photonvision.vision.pipe.impl.MultiTargetPNPPipe;
 import org.photonvision.vision.pipe.impl.MultiTargetPNPPipe.MultiTargetPNPPipeParams;
 import org.photonvision.vision.pipe.impl.PoseEstimatorPipeParams;
@@ -54,6 +55,7 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
     private static final Logger logger = new Logger(AprilTagPipeline.class, LogGroup.VisionModule);
 
     private final UmichDetectionPipe umichDetectionPipe = new UmichDetectionPipe();
+    private final CudaDetectionPipe cudaDetectionPipe = new CudaDetectionPipe();
     private final ArucoDetectionPipe arucoDetectionPipe = new ArucoDetectionPipe();
     private final UmichPoseEstimatorPipe umichPoseEstimatorPipe = new UmichPoseEstimatorPipe();
     private final ArucoPoseEstimatorPipe arucoPoseEstimatorPipe = new ArucoPoseEstimatorPipe();
@@ -62,6 +64,7 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
             poseEstimatorPipe;
     private final MultiTargetPNPPipe multiTagPNPPipe = new MultiTargetPNPPipe();
     private final CalculateFPSPipe calculateFPSPipe = new CalculateFPSPipe();
+    private String cudaFallbackReason;
 
     private static final FrameThresholdType PROCESSING_TYPE = FrameThresholdType.GREYSCALE;
 
@@ -82,9 +85,11 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
 
         detectionPipe =
                 switch (settings.algorithm) {
-                    case Umich -> umichDetectionPipe;
+                    case Umich -> useCuda() ? cudaDetectionPipe : umichDetectionPipe;
                     case Aruco -> arucoDetectionPipe;
                 };
+        // Free GPU memory once CUDA is no longer in use; the detector is recreated on demand.
+        if (detectionPipe != cudaDetectionPipe) cudaDetectionPipe.release();
         detectionPipe.setParams(settings);
 
         var calibration = frameStaticProperties.cameraCalibration;
@@ -107,6 +112,20 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
 
         var field = ConfigProvider.getInstance().getConfig().getFieldLayout();
         multiTagPNPPipe.setParams(new MultiTargetPNPPipeParams(calibration, field, tagModel));
+    }
+
+    /** Falls back to the CPU if CUDA is enabled but can't be used with these settings. */
+    private boolean useCuda() {
+        if (!settings.cudaAcceleration) {
+            cudaFallbackReason = null;
+            return false;
+        }
+        var reason = cudaDetectionPipe.unsupportedReason(settings);
+        if (reason != null && !reason.equals(cudaFallbackReason)) {
+            logger.warn("Detecting AprilTags on the CPU instead of with CUDA: " + reason);
+        }
+        cudaFallbackReason = reason;
+        return reason == null;
     }
 
     @Override
@@ -198,6 +217,7 @@ public class AprilTagPipeline extends CVPipeline<CVPipelineResult, AprilTagPipel
     @Override
     public void release() {
         umichDetectionPipe.release();
+        cudaDetectionPipe.release();
         arucoDetectionPipe.release();
         umichPoseEstimatorPipe.release();
         arucoPoseEstimatorPipe.release();

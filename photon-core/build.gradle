@@ -18,6 +18,41 @@ def nativeTasks = wpilibTools.createExtractionTasks {
 
 nativeTasks.addToSourceSetResources(sourceSets.main)
 
+// Packages the CUDA AprilTag detector for NVIDIA Jetsons. It is off by default because building it
+// needs the CUDA toolkit. See native/cuda-apriltag/README.md.
+//   -PwithCuda                      build it on this machine
+//   -PcudaAprilTagLibrary=<path>    use a lib971apriltag.so that is already built
+def cudaAprilTagZip = null
+if (project.hasProperty("withCuda") || project.hasProperty("cudaAprilTagLibrary")) {
+    if (jniPlatform != "linuxarm64") {
+        throw new GradleException("The CUDA AprilTag library is only packaged for linuxarm64, not $jniPlatform")
+    }
+
+    def cudaAprilTagLibrary
+    if (project.hasProperty("cudaAprilTagLibrary")) {
+        cudaAprilTagLibrary = rootProject.file(project.property("cudaAprilTagLibrary"))
+        if (!cudaAprilTagLibrary.isFile()) {
+            throw new GradleException("There is no CUDA AprilTag library at $cudaAprilTagLibrary")
+        }
+    } else {
+        def cudaBuildDir = layout.buildDirectory.dir("cuda-apriltag").get().asFile
+        def buildCudaAprilTag = tasks.register("buildCudaAprilTag", Exec) {
+            inputs.dir("native/cuda-apriltag")
+            outputs.file("$cudaBuildDir/lib971apriltag.so")
+            commandLine "native/cuda-apriltag/build.sh", cudaBuildDir
+        }
+        cudaAprilTagLibrary = files("$cudaBuildDir/lib971apriltag.so").builtBy(buildCudaAprilTag)
+    }
+
+    // The same layout as the native libraries from Maven
+    cudaAprilTagZip = tasks.register("zipCudaAprilTag", Zip) {
+        from cudaAprilTagLibrary
+        into "linux/arm64/shared"
+        archiveBaseName = "cuda-apriltag"
+        destinationDirectory = layout.buildDirectory.dir("cuda-apriltag-zip")
+    }
+}
+
 dependencies {
     wpilibNatives project(path: ':photon-targeting', configuration: 'wpilibNatives')
     wpilibNatives wpilibTools.deps.wpilib("wpimath")
@@ -51,6 +86,10 @@ dependencies {
         wpilibNatives("org.photonvision:photon-libcamera-gl-driver-jni:$libcameraDriverVersion:$jniPlatform") {
             transitive = false
         }
+    }
+
+    if (cudaAprilTagZip != null) {
+        wpilibNatives files(cudaAprilTagZip)
     }
 
     if (jniPlatform == "linuxx86-64") {

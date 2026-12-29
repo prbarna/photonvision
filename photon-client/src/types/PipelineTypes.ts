@@ -284,6 +284,7 @@ export interface AprilTagPipelineSettings extends PipelineSettings {
   tagFamily: AprilTagFamily;
   doMultiTarget: boolean;
   doSingleTargetAlways: boolean;
+  cudaAcceleration: boolean;
 
   // ArUco fields (used when algorithm === FiducialAlgorithm.Aruco)
   threshWinSizes: WebsocketNumberPair | [number, number];
@@ -323,6 +324,7 @@ export const DefaultAprilTagPipelineSettings: AprilTagPipelineSettings = {
   tagFamily: AprilTagFamily.Family36h11,
   doMultiTarget: false,
   doSingleTargetAlways: false,
+  cudaAcceleration: false,
   threshWinSizes: { first: 11, second: 91 },
   threshStepSize: 40,
   threshConstant: 10,

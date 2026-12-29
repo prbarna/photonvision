@@ -35,6 +35,7 @@ public class AprilTagPipelineSettings extends AdvancedPipelineSettings {
     public int decisionMargin = 35;
     public boolean doMultiTarget = false;
     public boolean doSingleTargetAlways = false;
+    public boolean cudaAcceleration = false;
 
     // ArUco fields (used when algorithm == FiducialAlgorithm.Aruco)
     public IntegerCouple threshWinSizes = new IntegerCouple(11, 91);
@@ -79,6 +80,7 @@ public class AprilTagPipelineSettings extends AdvancedPipelineSettings {
         result = prime * result + decisionMargin;
         result = prime * result + (doMultiTarget ? 1231 : 1237);
         result = prime * result + (doSingleTargetAlways ? 1231 : 1237);
+        result = prime * result + (cudaAcceleration ? 1231 : 1237);
         result = prime * result + Objects.hashCode(threshWinSizes);
         result = prime * result + threshStepSize;
         temp = Double.doubleToLongBits(threshConstant);
@@ -113,6 +115,7 @@ public class AprilTagPipelineSettings extends AdvancedPipelineSettings {
         if (decisionMargin != other.decisionMargin) return false;
         if (doMultiTarget != other.doMultiTarget) return false;
         if (doSingleTargetAlways != other.doSingleTargetAlways) return false;
+        if (cudaAcceleration != other.cudaAcceleration) return false;
         if (threshWinSizes != null
                 ? !threshWinSizes.equals(other.threshWinSizes)
                 : other.threshWinSizes != null) return false;
