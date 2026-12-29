@@ -17,13 +17,17 @@
 
 package org.photonvision.vision.processes;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.ConcurrentModificationException;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.photonvision.common.LoadJNI;
@@ -251,6 +255,66 @@ public class VisionModuleManagerTest {
             assertTrue(idxs.contains(2));
             assertTrue(idxs.contains(3));
             assertTrue(idxs.contains(4));
+        }
+    }
+
+    private static TestSource createFileSource(String name) {
+        return new TestSource(
+                new FileFrameProvider(
+                        TestUtils.getWPIImagePath(
+                                TestUtils.WPI2019Image.kCargoStraightDark72in_HighRes, false),
+                        TestUtils.WPI2019Image.FOV),
+                new CameraConfiguration(PVCameraInfo.fromFileInfo(name, name)));
+    }
+
+    /** Vision threads iterate over the modules while requests add and remove cameras. */
+    @Test
+    public void testModulesCanChangeDuringIteration() {
+        ConfigProvider.getInstance().load();
+
+        try (var vmm = new VisionModuleManager()) {
+            vmm.addSource(createFileSource("IterateFirst"));
+
+            var duringAdd = vmm.getModules().iterator();
+            var second = vmm.addSource(createFileSource("IterateSecond"));
+            assertDoesNotThrow(duringAdd::next);
+
+            var duringRemove = vmm.getModules().iterator();
+            vmm.removeModule(second);
+            assertDoesNotThrow(duringRemove::next);
+        }
+    }
+
+    /** A camera must keep producing results even if its startup UI update fails. */
+    @Test
+    public void testVisionThreadSurvivesFailedStartupPublish() throws InterruptedException {
+        ConfigProvider.getInstance().load();
+
+        var publishFailed = new CountDownLatch(1);
+        var gotResult = new CountDownLatch(1);
+        var vsm = VisionSourceManager.getInstance();
+        var originalVmm = vsm.vmm;
+
+        try (var vmm = new VisionModuleManager()) {
+            vsm.vmm =
+                    new VisionModuleManager() {
+                        @Override
+                        public List<VisionModule> getModules() {
+                            if (Thread.currentThread().getName().startsWith("VisionRunner")) {
+                                publishFailed.countDown();
+                                throw new ConcurrentModificationException("Expected by test");
+                            }
+                            return super.getModules();
+                        }
+                    };
+
+            vmm.addSource(
+                    createFileSource("FailedPublish"), List.of(result -> gotResult.countDown()));
+
+            assertTrue(publishFailed.await(10, TimeUnit.SECONDS));
+            assertTrue(gotResult.await(10, TimeUnit.SECONDS), "Vision thread stopped at startup");
+        } finally {
+            vsm.vmm = originalVmm;
         }
     }
 

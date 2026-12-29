@@ -216,12 +216,17 @@ public class VisionRunner implements AutoCloseable {
             }
         }
 
-        DataChangeService.getInstance()
-                .publishEvent(
-                        new OutgoingUIEvent<>(
-                                "fullsettings",
-                                UIPhotonConfiguration.programStateToUi(
-                                        ConfigProvider.getInstance().getConfig())));
+        // Failing to update the UI must not stop this camera from processing frames
+        try {
+            DataChangeService.getInstance()
+                    .publishEvent(
+                            new OutgoingUIEvent<>(
+                                    "fullsettings",
+                                    UIPhotonConfiguration.programStateToUi(
+                                            ConfigProvider.getInstance().getConfig())));
+        } catch (Exception ex) {
+            logger.error("Exception publishing settings after camera connected", ex);
+        }
 
         while (!Thread.interrupted()) {
             long start = System.currentTimeMillis();
