@@ -35,6 +35,9 @@ if (project.hasProperty("withCuda") || project.hasProperty("cudaAprilTagLibrary"
             throw new GradleException("There is no CUDA AprilTag library at $cudaAprilTagLibrary")
         }
     } else {
+        if (System.getProperty("os.arch") != "aarch64") {
+            throw new GradleException("-PwithCuda only works on an arm64 computer. Use -PcudaAprilTagLibrary instead.")
+        }
         def cudaBuildDir = layout.buildDirectory.dir("cuda-apriltag").get().asFile
         def buildCudaAprilTag = tasks.register("buildCudaAprilTag", Exec) {
             inputs.dir("native/cuda-apriltag")
